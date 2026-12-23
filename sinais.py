@@ -5,6 +5,15 @@ Cada sinal recebe o e-mail já lido e devolve uma frase com o motivo, ou None se
 
 import re
 
+EXTENSOES_PERIGOSAS = (
+    ".exe", ".scr", ".com", ".pif", ".msi", ".bat", ".cmd",  # programas
+    ".js", ".jse", ".vbs", ".vbe", ".wsf", ".hta", ".ps1",  # scripts
+    ".lnk", ".url", ".iso", ".img", ".vhd", ".vhdx",  # atalhos e imagens de disco
+    ".html", ".htm", ".xhtml", ".shtml", ".svg",  # páginas
+    ".docm", ".dotm", ".xlsm", ".xlsb", ".pptm",  # Office com macro
+)
+EXTENSOES_DE_DOCUMENTO = (".pdf", ".doc", ".docx", ".xls", ".xlsx", ".txt", ".jpg", ".png")
+
 
 def dominio_do_endereco(endereco: str) -> str:
     """Devolve o que vem depois do @: ana@loja.example vira loja.example."""
@@ -67,4 +76,25 @@ def sinal_nome_remetente(email) -> str | None:
     for dominio in dominios_no_texto(email.nome_remetente):
         if dominios_diferentes(dominio, dominio_real):
             return f"Nome do remetente menciona o domínio {dominio}, mas o endereço real pertence a {dominio_real}"
+    return None
+
+
+def sinal_anexo_perigoso(email) -> str | None:
+    """Forte: há um anexo que pode executar algo ou abrir uma página falsa."""
+    for anexo in email.anexos:
+        nome = anexo.nome.lower().rstrip(" .")  # o Windows ignora espaços e pontos no fim
+        inicio = nome.rpartition(".")[0]  # boleto.pdf.exe vira boleto.pdf
+
+        # 1. Extensão dupla: documento seguido de extensão perigosa
+        if nome.endswith(EXTENSOES_PERIGOSAS) and inicio.endswith(EXTENSOES_DE_DOCUMENTO):
+            return f"{anexo.nome} tem extensão dupla: parece um documento, mas não é"
+
+        # 2. Extensão perigosa
+        if nome.endswith(EXTENSOES_PERIGOSAS):
+            return f"{anexo.nome} é de um tipo de arquivo perigoso"
+
+        # 3. Anexo HTML
+        if anexo.tipo == "text/html":
+            return "Há uma página HTML anexada"
+
     return None

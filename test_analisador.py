@@ -20,6 +20,7 @@ from sinais import (
     dominios_diferentes,
     dominios_no_texto,
     mesmo_dominio,
+    sinal_anexo_perigoso,
     sinal_dmarc,
     sinal_nome_remetente,
     sinal_reply_to,
@@ -506,6 +507,33 @@ class SinalNomeRemetente(unittest.TestCase):
 
     def test_remetente_nao_identificado(self):
         self.assertIsNone(self.sinal("banco.example", remetente=""))
+
+
+class SinalAnexoPerigoso(unittest.TestCase):
+    def sinal(self, *nomes, tipo="application/octet-stream"):
+        return sinal_anexo_perigoso(Email(anexos=[Anexo(nome, tipo) for nome in nomes]))
+
+    def test_tipo_perigoso(self):
+        for nome in ("nota.exe", "nota.EXE", "nota.exe ", "nota.exe.", "fatura.html", "planilha.xlsm"):
+            with self.subTest(nome):
+                self.assertIn("perigoso", self.sinal(nome) or "")
+
+    def test_extensao_dupla(self):
+        self.assertIn("extensão dupla", self.sinal("boleto.pdf.exe") or "")
+
+    def test_pagina_html_sem_nome(self):
+        self.assertIn("HTML", self.sinal("", tipo="text/html") or "")
+
+    def test_procura_em_todos_os_anexos(self):
+        self.assertIn("nota.exe", self.sinal("logo.png", "nota.exe") or "")
+
+    def test_anexo_comum(self):
+        for nome in ("nota.pdf", "fotos.zip", "ata.v2.pdf", "exe", ""):
+            with self.subTest(nome):
+                self.assertIsNone(self.sinal(nome))
+
+    def test_sem_anexo(self):
+        self.assertIsNone(self.sinal())
 
 
 if __name__ == "__main__":
