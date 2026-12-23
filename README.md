@@ -2,34 +2,30 @@
 
 # Analisador de phishing
 
-Programa em Python que lê um e-mail suspeito (`.eml`), aponta sinais de phishing e gera um relatório com o que fazer em seguida. Ele ajuda na triagem, e a decisão final é de quem investiga.
+Recebeu um e-mail estranho? Este programa lê o e-mail, aponta sinais de golpe e entrega um relatório com o que fazer em seguida.
 
-Ele nunca acessa a internet, não abre links e não grava anexos.
+- **É seguro de usar:** ele não acessa a internet, não abre links e não abre anexos.
+- **É uma ajuda, não uma garantia:** a decisão final é de quem investiga.
 
-**Comece por aqui:** [Caso 1: a senha que expira hoje](casos/01-senha-expirando/README.md), a investigação de um golpe real, das evidências à resposta.
+**Quer ver uma investigação completa?** Leia o [Caso 1: a senha que expira hoje](casos/01-senha-expirando/README.md), a análise de um golpe real.
 
-## O que ele faz
+## Como rodar no Windows
 
-- Lê o resultado de SPF, DKIM e DMARC, mas só acredita no servidor que você indicar como confiável. O próprio golpista pode escrever esse cabeçalho.
-- Extrai texto, links e anexos, com o SHA-256 de cada arquivo anexado.
-- Testa nove sinais de phishing e explica o motivo de cada um que disparou.
-- Dá um veredito e um roteiro de resposta.
-- Desarma os links (`hxxps://site[.]com`) e isola o conteúdo do e-mail, para nada no relatório virar link ou imagem.
+Você não precisa saber programar. São quatro passos.
 
-## Como usar
+**1. Instale o Python.** Baixe em [python.org/downloads](https://www.python.org/downloads/) ou procure por "Python" na Microsoft Store. É gratuito.
 
-Só precisa do Python, sem instalar bibliotecas. Testado no Python 3.15, no Windows.
+**2. Baixe este projeto.** Clique em [baixar o ZIP](https://github.com/PedroAHB/analisador-phishing/archive/refs/heads/main.zip). Depois, clique no arquivo com o botão direito e escolha **Extrair tudo**.
+
+**3. Abra o terminal na pasta do projeto.** Entre na pasta extraída até ver o arquivo `analisador.py`. Clique na barra de endereço da janela, digite `powershell` e aperte Enter.
+
+**4. Teste com um golpe de mentira.** Copie esta linha, cole no terminal e aperte Enter:
 
 ```
 python analisador.py exemplos/falso-banco.eml --servidor-confiavel mx.destino.example
 ```
 
-| Opção | Para que serve |
-|---|---|
-| `--servidor-confiavel` | Servidor que recebeu o e-mail, como `mx.google.com` no Gmail. Sem ele, SPF, DKIM e DMARC aparecem como "não confirmado" e não contam para o veredito |
-| `--saida` | Grava o relatório em um arquivo, em vez de mostrar na tela |
-
-Início do relatório gerado por esse comando:
+Se aparecer isto no começo, deu certo:
 
 ```
 # Relatório de análise
@@ -40,11 +36,85 @@ Início do relatório gerado por esse comando:
 - **Forte:** Link disfarçado. `O link mostra o domínio banco.example, mas leva para banco.example.mal.example`
 ```
 
-Para rodar os testes:
+Testado no Windows, com Python 3.12 e 3.15. No Linux e no Mac, ainda não testados, o comando costuma ser `python3`.
+
+## Como analisar um e-mail seu
+
+**1. Salve o e-mail sem clicar em nada dentro dele.** No Gmail, pelo computador, abra a mensagem, clique nos três pontinhos ao lado de "Responder" e escolha a opção de fazer o download da mensagem. O arquivo termina em `.eml`. Não dê dois cliques nele.
+
+**2. Mova o arquivo para a pasta do projeto** e mude o nome para `suspeito.eml`. Se o Windows não mostrar o final `.eml`, escreva só `suspeito`.
+
+**3. Rode o programa.** Para um e-mail recebido no Gmail:
 
 ```
-python -m unittest
+python analisador.py suspeito.eml --servidor-confiavel mx.google.com --saida relatorio.txt
 ```
+
+Para outros serviços:
+
+```
+python analisador.py suspeito.eml --saida relatorio.txt
+```
+
+**4. Abra o `relatorio.txt`**, que aparece na mesma pasta.
+
+<details>
+<summary>O que é o servidor confiável?</summary>
+
+É o servidor que recebeu o e-mail e anotou se o remetente é verdadeiro (os testes SPF, DKIM e DMARC). O golpista pode escrever uma anotação falsa, então o programa só acredita no servidor que você indicar.
+
+No Gmail, é o `mx.google.com`. Em outros serviços, é o nome que aparece logo depois do primeiro `Authentication-Results:` do e-mail original, quando houver. Sem essa opção, o programa funciona, mas esses testes aparecem como "não confirmado" e não contam para o veredito.
+
+</details>
+
+## O que o resultado quer dizer
+
+| Veredito | O que significa | O que fazer |
+|---|---|---|
+| **Provável phishing** | Dois ou mais sinais fortes de golpe | Não clique e não responda. Siga o roteiro no fim do relatório |
+| **Suspeito** | Um sinal forte, ou só sinais fracos | Confirme com o remetente por outro meio, como o telefone do site oficial |
+| **Sem sinais encontrados** | O programa não achou nada | **Não quer dizer que o e-mail é seguro.** Na dúvida, não clique |
+
+### Se algo der errado
+
+| O que apareceu | O que fazer |
+|---|---|
+| `python` não foi reconhecido ou encontrado | Feche o terminal, abra de novo e tente outra vez. Se continuar, refaça o passo 1 |
+| `can't open file` | O terminal está na pasta errada. Abra-o na pasta em que está o `analisador.py` |
+| `não foi possível ler` | Confira se o nome do e-mail está certo e se ele está na mesma pasta |
+
+## Como funciona por dentro
+
+```mermaid
+flowchart TD
+    A(["E-mail suspeito (.eml)"]) --> B["<b>1. Lê o e-mail</b><br>remetente, texto, links e anexos"]
+    B --> C{"<b>2. O servidor confiável<br>anotou o resultado?</b>"}
+    C -->|Sim| D["Usa SPF, DKIM e DMARC"]
+    C -->|Não| E["Marca como<br>não confirmado"]
+    D --> F["<b>3. Testa os nove sinais</b><br>quatro fortes e cinco fracos"]
+    E --> F
+    F --> G{"<b>4. Quantos sinais<br>dispararam?</b>"}
+    G -->|"Dois ou mais fortes"| H["Provável phishing"]
+    G -->|"Um forte ou só fracos"| I["Suspeito"]
+    G -->|Nenhum| J["Sem sinais encontrados"]
+    H --> K["<b>5. Monta o relatório</b><br>links desarmados e o que fazer"]
+    I --> K
+    J --> K
+    K --> L(["Relatório na tela ou em arquivo"])
+
+    classDef perigo fill:#b42318,stroke:#7a1610,color:#ffffff
+    classDef atencao fill:#f5b83d,stroke:#9a6b00,color:#1f1f1f
+    classDef neutro fill:#d0d5dd,stroke:#667085,color:#1f1f1f
+    class H perigo
+    class I atencao
+    class J neutro
+```
+
+1. **Lê o e-mail.** Separa quem enviou, o texto, os links e os anexos. De cada arquivo anexado, calcula o SHA-256, uma espécie de impressão digital.
+2. **Confere a autenticação.** SPF, DKIM e DMARC dizem se o e-mail veio mesmo do domínio que aparece no remetente. Só vale a anotação do servidor confiável.
+3. **Testa os nove sinais.** Cada sinal que dispara explica o motivo.
+4. **Dá o veredito.** Os sinais fortes pesam mais. Os fracos não viram "provável phishing" nem quando são muitos, porque costumam aparecer juntos em e-mails honestos.
+5. **Monta o relatório.** Os links saem desarmados (`hxxps://site[.]com`), para ninguém clicar sem querer.
 
 ## Os sinais
 
@@ -60,14 +130,6 @@ python -m unittest
 | O link leva o e-mail da vítima | Fraco | Link para cancelar a inscrição |
 | O nome do remetente cita a empresa da vítima, mas o e-mail vem de fora | Fraco | Serviço que escreve "Fulano via Empresa" |
 
-| Veredito | Regra |
-|---|---|
-| Provável phishing | Dois ou mais sinais fortes |
-| Suspeito | Um sinal forte, ou só sinais fracos |
-| Sem sinais encontrados | Nenhum sinal. Não quer dizer que o e-mail é seguro |
-
-Sinais fracos não se somam até virar "provável phishing", porque costumam aparecer juntos em e-mails honestos.
-
 ## Resultado em e-mails reais
 
 | E-mails | Provável phishing | Suspeito | Sem sinais |
@@ -77,16 +139,26 @@ Sinais fracos não se somam até virar "provável phishing", porque costumam apa
 | 10 e-mails legítimos | 0 | 1 | 9 |
 
 - **Três em cada dez golpes do Nazario passaram sem nenhum alerta.** Em 75 desses 143, o DMARC passou: o e-mail saiu mesmo do domínio que aparecia no remetente, próprio do golpista ou não.
+- Os números são um teste, não uma estatística: os 481 golpes foram enviados para o mesmo domínio, os 15 foram escolhidos à mão, e dez e-mails legítimos são poucos.
+
+<details>
+<summary>Detalhes da medição</summary>
+
 - O sinal que mais disparou foi o e-mail da vítima no link, em 229 dos 481.
 - O sinal da empresa da vítima foi criado depois da primeira medição, a partir dos golpes que passavam. Ele reduziu os sem alerta de 161 para 143, mas foi testado nos mesmos e-mails que o inspiraram: em outros, o ganho pode ser menor. Os alarmes falsos dele em e-mails de empresa não foram medidos, porque os dez legítimos foram para uma conta do Gmail.
 - O alarme falso foi um e-mail de vaga de emprego, com a resposta direcionada a outra empresa.
-- Os números são um teste, não uma estatística: os 481 golpes foram enviados para o mesmo domínio, os 15 foram escolhidos à mão, e dez e-mails legítimos são poucos.
 - Nos golpes do Nazario, o servidor confiável foi o que escreveu o resultado do topo de cada e-mail. No Phishing Pot, só 2 dos 15 trazem o nome do servidor; nos outros 13, SPF, DKIM e DMARC ficaram como "não confirmado".
+
+</details>
 
 ## Limitações
 
 - **Domínio parecido.** O programa não sabe que `banco-seguranca.example` não é do banco. Veja [dominio-parecido.eml](exemplos/dominio-parecido.eml).
 - **O texto não é avaliado.** Pressa, ameaça e ofertas boas demais ficam para o analista. Veja [falsa-licenca.eml](exemplos/falsa-licenca.eml).
+
+<details>
+<summary>Outros limites conhecidos</summary>
+
 - Subdomínios diferentes, como `a.loja.com` e `b.loja.com`, contam como domínios diferentes.
 - Arquivos `.zip` não são abertos, e e-mails anexados não são analisados nem têm o hash calculado.
 - O nome da empresa só é reconhecido em uma palavra: `minha-empresa.com` não é ligado a "Minha Empresa".
@@ -96,13 +168,15 @@ Sinais fracos não se somam até virar "provável phishing", porque costumam apa
 - Um parêntese solto, posto pelo golpista no cabeçalho de autenticação, pode fazer o DMARC aparecer como "ausente".
 - Um cabeçalho enorme, montado para isso, pode levar vários segundos para ser lido: cerca de 15, com dezenas de milhares de aspas no remetente.
 
+</details>
+
 ## Organização
 
 | Arquivo | O que tem |
 |---|---|
 | [analisador.py](analisador.py) | Leitura do e-mail, relatório e linha de comando |
 | [sinais.py](sinais.py) | Os nove sinais e a regra do veredito |
-| [test_analisador.py](test_analisador.py) | Testes |
+| [test_analisador.py](test_analisador.py) | Testes. Para rodar: `python -m unittest` |
 | [exemplos/](exemplos) | E-mails fictícios usados nos testes |
 | [casos/](casos) | Investigações de golpes reais |
 
