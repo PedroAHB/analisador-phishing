@@ -10,6 +10,15 @@ from pathlib import Path
 
 from sinais import SEM_SINAIS
 
+APRESENTACAO = """\
+  ANALISADOR DE PHISHING
+  Procura sinais de golpe em um e-mail. Não abre links nem anexos.
+  ----------------------------------------------------------------
+  Como usar
+  1. Coloque os e-mails (.eml) na pasta emails.
+  2. Escolha um com as setas e aperte Enter.
+  3. Leia o resultado. O relatório completo fica na pasta relatorios.
+"""
 RAIZ = Path(__file__).parent
 SERVIDOR_DOS_EXEMPLOS = "mx.destino.example"
 # o programa pergunta em vez de adivinhar: o golpista pode escrever o nome de um servidor falso no e-mail
@@ -57,12 +66,14 @@ def desenhar(opcoes: list[str], posicao: int, altura: int, largura: int) -> str:
     return "\n".join(linhas)
 
 
-def escolher(titulo: str, opcoes: list[str], posicao: int = 0) -> int | None:
+def escolher(titulo: str, opcoes: list[str], esc: str, posicao: int = 0) -> int | None:
     """Deixa a pessoa escolher com as setas. Devolve o número da opção, ou None se apertar Esc."""
+    outras_linhas = titulo.count("\n") + 5  # o título, o rodapé e os espaços
     while True:
         tela = shutil.get_terminal_size()
         limpar_tela()
-        print(f"{titulo}\n\n{desenhar(opcoes, posicao, max(1, tela.lines - 6), tela.columns)}")
+        lista = desenhar(opcoes, posicao, max(1, tela.lines - outras_linhas), tela.columns)
+        print(f"{titulo}\n\n{lista}\n\n  ↑ ↓ mover   Enter escolher   Esc {esc}")
 
         tecla = ler_tecla()
         if tecla == "enter":
@@ -102,25 +113,25 @@ def abrir(analisar, raiz: Path = RAIZ) -> int:
     """Mostra a lista de e-mails até a pessoa sair. Recebe a função que faz a análise."""
     posicao = 0
     while True:
-        titulo = "Escolha o e-mail (setas para mover, Enter para analisar, Esc para sair)"
         emails = listar(raiz / "emails")
+        titulo = f"  Seus e-mails ({len(emails)})"
         sao_exemplos = not emails
         if sao_exemplos:
             emails = listar(raiz / "exemplos")
-            titulo = f"A pasta emails está vazia. Coloque nela os seus arquivos .eml.\n\nExemplos para testar. {titulo}"
+            titulo = "  A pasta emails está vazia. Teste com um destes exemplos:"
         if not emails:
-            print("A pasta emails está vazia. Coloque nela os seus arquivos .eml.")
+            print(f"{APRESENTACAO}\n  A pasta emails está vazia.")
             return 0
 
         posicao = min(posicao, len(emails) - 1)  # algum e-mail pode ter sido apagado
-        escolhido = escolher(titulo, [arquivo.name for arquivo in emails], posicao)
+        escolhido = escolher(f"{APRESENTACAO}\n{titulo}", [arquivo.name for arquivo in emails], "sair", posicao)
         if escolhido is None:
             return 0
         posicao = escolhido
 
         servidor = SERVIDOR_DOS_EXEMPLOS
         if not sao_exemplos:
-            lugar = escolher("Onde você recebeu este e-mail? (Esc para voltar)", list(SERVIDORES))
+            lugar = escolher("  Onde você recebeu este e-mail?", list(SERVIDORES), "voltar")
             if lugar is None:
                 continue
             servidor = list(SERVIDORES.values())[lugar]

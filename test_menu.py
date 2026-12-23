@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import shutil
 import tempfile
 import unittest
@@ -104,6 +105,25 @@ class Menu(unittest.TestCase):
         tela = self.usar("enter", "esc")  # sem perguntar onde recebeu
         self.assertIn("A pasta emails está vazia", tela)
         self.assertIn("falso-banco.eml: Provável phishing", tela)
+
+    def test_tela_inicial_apresenta_o_projeto_e_ensina_a_usar(self):
+        self.guardar("legitimo.eml")
+        tela = self.usar("esc")
+        self.assertIn("ANALISADOR DE PHISHING", tela)
+        self.assertIn("Não abre links nem anexos", tela)
+        self.assertIn("Como usar", tela)
+        self.assertIn("Seus e-mails (1)", tela)
+
+    def test_tela_inicial_cabe_na_janela(self):
+        for exemplos in (False, True):
+            with self.subTest(exemplos=exemplos):
+                for numero in range(50):
+                    self.guardar("legitimo.eml", pasta="exemplos" if exemplos else "emails", nome=f"{numero}.eml")
+                with patch("shutil.get_terminal_size", return_value=os.terminal_size((80, 25))):
+                    linhas = self.usar("esc").split("\n")
+                self.assertLessEqual(len(linhas), 25)
+                self.assertLess(max(map(len, linhas)), 80)
+                shutil.rmtree(self.raiz / "emails", ignore_errors=True)
 
     def test_sem_nenhum_email(self):
         (self.raiz / "emails").rmdir()
