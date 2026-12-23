@@ -3,13 +3,17 @@
 import email
 import hashlib
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from email import policy
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
+Achados = list[tuple[str, str]]  # (nome do sinal, motivo)
+
 METODOS = ("spf", "dkim", "dmarc")
 CABECALHOS_DE_EMAIL = ("From", "Received", "Subject", "Date", "Message-ID")
+LIMITE_DO_TEXTO = 3000
 TAGS_INVISIVEIS = {"script", "style", "title"}
 TAGS_DE_BLOCO = {"p", "div", "br", "tr", "li", "table", "h1", "h2", "h3", "h4", "h5", "h6"}
 
@@ -258,3 +262,97 @@ def ler_email(dados: bytes, servidor_confiavel: str | None = None) -> Email:
         avisos=avisos + avisos_do_corpo,
         sha256=hashlib.sha256(dados).hexdigest(),
     )
+
+
+def desarmar(texto: str) -> str:
+    """Troca http por hxxp e . por [.] em links e endereços, para ninguém clicar sem querer."""
+
+    def trocar(achado: re.Match) -> str:
+        trecho = achado[0]
+        if not re.search(r"://|@|www\.", trecho, re.IGNORECASE):
+            return trecho
+        trecho = re.sub("http", "hxxp", trecho, flags=re.IGNORECASE)
+        return re.sub(r"\.(?=\w)", "[.]", trecho)
+
+    return re.sub(r"\S+", trocar, texto)
+
+
+def _marcar_invisiveis(texto: str) -> str:
+    """Mostra o código de caracteres de controle, como os que invertem o texto."""
+    return "".join(
+        f"[U+{ord(letra):04X}]" if unicodedata.category(letra) in ("Cc", "Cf", "Cs") and letra != "\n" else letra
+        for letra in texto
+    )
+
+
+def neutralizar(texto: str) -> str:
+    """Põe o texto em uma linha de código do Markdown, onde nada é interpretado."""
+    texto = _marcar_invisiveis(" ".join(texto.split())).replace("`", "'")
+    return f"`{texto}`" if texto else "(vazio)"
+
+
+def bloco(texto: str) -> str:
+    """O mesmo que neutralizar, para textos de várias linhas."""
+    return "```text\n" + _marcar_invisiveis(texto).replace("`", "'") + "\n```"
+
+
+def gerar_relatorio(email: Email, veredito: str, fortes: Achados, fracos: Achados) -> str:
+    """Monta o relatório. Tudo que vem do e-mail passa por neutralizar ou bloco."""
+
+    def codigo(texto: str) -> str:
+        return neutralizar(desarmar(texto))
+
+    def lista(itens: list[str]) -> list[str]:
+        return [f"- {item}" for item in itens] or ["Nenhum."]
+
+    linhas = ["# Relatório de análise", "", f"**Veredito:** {veredito}", ""]
+    sinais = [("Forte", *sinal) for sinal in fortes] + [("Fraco", *sinal) for sinal in fracos]
+    linhas += [f"- **{peso}:** {nome}. {codigo(motivo)}" for peso, nome, motivo in sinais]
+    linhas += [""] if sinais else []
+
+    linhas += ["## Identificação", ""]
+    linhas += [f"**Atenção:** {aviso}\n" for aviso in email.avisos]
+    linhas += lista([
+        f"Assunto: {codigo(email.assunto)}",
+        f"Data: {codigo(email.data)}",
+        f"Nome do remetente: {codigo(email.nome_remetente)}",
+        f"From: {codigo(email.remetente)}",
+        f"Reply-To: {codigo(', '.join(email.reply_to))}",
+        f"Return-Path: {codigo(email.return_path)}",
+        f"Para: {codigo(', '.join(email.destinatarios))}",
+        f"Message-ID: {codigo(email.message_id)}",
+        f"SHA-256 do arquivo: {codigo(email.sha256)}",
+    ])
+
+    linhas += ["", "## Autenticação", ""]
+    if email.autenticacao_confiavel:
+        linhas += lista([f"{metodo.upper()}: {codigo(email.autenticacao[metodo])}" for metodo in METODOS])
+    else:
+        linhas += ["Resultado **não confirmado**: nenhum cabeçalho veio do servidor confiável informado."]
+    linhas += ["", "Cabeçalhos originais, do mais novo ao mais antigo:", ""]
+    linhas += lista([codigo(valor) for valor in email.autenticacao_bruta])
+
+    linhas += ["", "## Caminho", ""]
+    linhas += ["Do mais novo ao mais antigo. Os mais antigos podem ter sido forjados.", ""]
+    linhas += lista([codigo(valor) for valor in email.caminho])
+
+    linhas += ["", "## Texto da mensagem", ""]
+    invisiveis = sum(unicodedata.category(letra) == "Cf" for letra in email.texto)
+    texto = "".join(letra for letra in email.texto if unicodedata.category(letra) != "Cf")
+    if invisiveis:
+        linhas += [f"O texto tinha {invisiveis} caracteres invisíveis, retirados aqui.", ""]
+    if len(texto) > LIMITE_DO_TEXTO:
+        texto = texto[:LIMITE_DO_TEXTO]
+        linhas += ["Texto cortado em 3.000 caracteres.", ""]
+    linhas += [bloco(desarmar(texto)) if texto else "Nenhum."]
+
+    linhas += ["", "## Links", ""]
+    linhas += lista([f"{codigo(link.texto)} → {codigo(link.url)}" for link in email.links])
+
+    linhas += ["", "## Anexos", ""]
+    linhas += lista([
+        f"{codigo(anexo.nome)}, tipo {codigo(anexo.tipo)}, "
+        + (f"{anexo.tamanho} bytes, SHA-256 {codigo(anexo.sha256)}" if anexo.sha256 else "hash não calculado")
+        for anexo in email.anexos
+    ])
+    return "\n".join(linhas) + "\n"

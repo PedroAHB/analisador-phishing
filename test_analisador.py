@@ -1,8 +1,20 @@
 import hashlib
+import re
+import time
 import unittest
 from pathlib import Path
 
-from analisador import Link, ler_autenticacao, ler_email
+from analisador import (
+    Anexo,
+    Email,
+    Link,
+    bloco,
+    desarmar,
+    gerar_relatorio,
+    ler_autenticacao,
+    ler_email,
+    neutralizar,
+)
 
 EXEMPLOS = Path(__file__).parent / "exemplos"
 MX = "mx.destino.example"
@@ -244,6 +256,94 @@ class Anexos(unittest.TestCase):
         self.assertEqual(email.links, [])
         self.assertEqual([(a.nome, a.tipo, a.sha256) for a in email.anexos], [("o.eml", "message/rfc822", "")])
         self.assertEqual(email.avisos, ["Há um e-mail anexado, que não foi analisado"])
+
+
+class Neutralizacao(unittest.TestCase):
+    def test_desarma_links_e_enderecos(self):
+        casos = {
+            "https://mal.example/a": "hxxps://mal[.]example/a",
+            "HTtpS://mal.example": "hxxpS://mal[.]example",
+            "a@mal.example": "a@mal[.]example",
+            "www.mal.example": "www[.]mal[.]example",
+            "Veja https://mal.example.": "Veja hxxps://mal[.]example.",
+            "R$ 1.500,00": "R$ 1.500,00",
+        }
+        for entrada, saida in casos.items():
+            with self.subTest(entrada):
+                self.assertEqual(desarmar(entrada), saida)
+
+    def test_texto_enorme_sem_espacos_nao_trava(self):
+        inicio = time.perf_counter()
+        desarmar("a" * 20_000)
+        self.assertLess(time.perf_counter() - inicio, 0.5)
+
+    def test_neutraliza_markdown(self):
+        self.assertEqual(neutralizar("a`b\nc"), "`a'b c`")
+        self.assertEqual(neutralizar(" \n"), "(vazio)")
+
+    def test_mostra_caractere_que_inverte_o_texto(self):
+        self.assertEqual(neutralizar("boleto\u202efdp.exe"), "`boleto[U+202E]fdp.exe`")
+
+    def test_bloco_nao_pode_ser_fechado_pelo_email(self):
+        self.assertEqual(bloco("a\n```\n![x](https://mal.example/i.png)").count("```"), 2)
+
+    def test_bytes_invalidos_podem_ser_gravados(self):
+        neutralizar("ol\udce1 🔒").encode("utf-8")
+        bloco("ol\udce1 🔒").encode("utf-8")
+
+
+class Relatorio(unittest.TestCase):
+    def test_nada_do_email_escapa_do_codigo(self):
+        veneno = "`![x](https://mal.example/i.png)\n```\n<img src=https://mal.example>"
+        email = Email(
+            assunto=veneno, data=veneno, message_id=veneno, return_path=veneno,
+            nome_remetente=veneno, remetente=veneno, reply_to=[veneno], destinatarios=[veneno],
+            autenticacao={"spf": veneno, "dkim": veneno, "dmarc": veneno}, autenticacao_confiavel=True,
+            autenticacao_bruta=[veneno], caminho=[veneno], texto=veneno,
+            links=[Link(veneno, veneno, veneno)], anexos=[Anexo(veneno, veneno, 1, "ab")],
+        )
+        relatorio = gerar_relatorio(email, "Suspeito", [("Sinal A", veneno)], [("Sinal B", veneno)])
+        fora = re.sub(r"^```text\n.*?^```$", "", relatorio, flags=re.DOTALL | re.MULTILINE)
+        fora = re.sub(r"`[^`\n]*`", "", fora)
+        for proibido in ("mal", "](", "://", "<img", "`"):
+            with self.subTest(proibido):
+                self.assertNotIn(proibido, fora)
+        self.assertNotIn("http", relatorio)
+
+    def test_secoes_e_veredito(self):
+        email = ler_email(exemplo("falso-banco.eml"), MX)
+        relatorio = gerar_relatorio(email, "Suspeito", [("DMARC falhou", "motivo um")], [])
+        self.assertIn("\n**Veredito:** Suspeito\n", relatorio)
+        self.assertIn("- **Forte:** DMARC falhou. `motivo um`", relatorio)
+        self.assertEqual(
+            re.findall(r"^## (.+)$", relatorio, re.MULTILINE),
+            ["Identificação", "Autenticação", "Caminho", "Texto da mensagem", "Links", "Anexos"],
+        )
+        self.assertIn("DMARC: `fail`", relatorio)
+        self.assertNotIn("não confirmado", relatorio)
+
+    def test_autenticacao_nao_confirmada(self):
+        relatorio = gerar_relatorio(ler_email(exemplo("autenticacao-forjada.eml"), MX), "Suspeito", [], [])
+        self.assertIn("não confirmado", relatorio)
+        self.assertNotIn("DMARC: `pass`", relatorio)
+        self.assertIn("mx.mal.example", relatorio)
+
+    def test_texto_longo_e_cortado(self):
+        relatorio = gerar_relatorio(Email(texto="x" * 3001), "Suspeito", [], [])
+        self.assertNotIn("x" * 3001, relatorio)
+        self.assertIn("x" * 3000, relatorio)
+        self.assertIn("cortado em 3.000 caracteres", relatorio)
+
+    def test_caracteres_invisiveis_sao_retirados_e_contados(self):
+        relatorio = gerar_relatorio(Email(texto="se\u00adnha\u200b"), "Suspeito", [], [])
+        self.assertIn("\nsenha\n", relatorio)
+        self.assertIn("2 caracteres invisíveis", relatorio)
+
+    def test_avisos_e_email_anexado(self):
+        email = Email(avisos=["Mais de um remetente"], anexos=[Anexo("o.eml", "message/rfc822")])
+        relatorio = gerar_relatorio(email, "Suspeito", [], [])
+        self.assertIn("**Atenção:** Mais de um remetente", relatorio)
+        self.assertIn("hash não calculado", relatorio)
 
 
 if __name__ == "__main__":
