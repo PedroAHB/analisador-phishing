@@ -2,7 +2,7 @@ import hashlib
 import unittest
 from pathlib import Path
 
-from analisador import ler_autenticacao, ler_email
+from analisador import Link, ler_autenticacao, ler_email
 
 EXEMPLOS = Path(__file__).parent / "exemplos"
 MX = "mx.destino.example"
@@ -118,6 +118,132 @@ class Cabecalhos(unittest.TestCase):
         for dados in (b"isto nao e email", b"", bytes(range(256))):
             with self.subTest(dados), self.assertRaises(ValueError):
                 ler_email(dados)
+
+
+def com_html(corpo, charset="utf-8"):
+    cabecalho = f"From: a@x.example\nContent-Type: text/html; charset={charset}\n\n"
+    return cabecalho.encode() + (corpo if isinstance(corpo, bytes) else corpo.encode())
+
+
+def com_partes(*partes, tipo="mixed"):
+    inicio = f'From: a@x.example\nContent-Type: multipart/{tipo}; boundary="p"\n\n'
+    return (inicio + "".join(f"--p\n{parte}\n" for parte in partes) + "--p--\n").encode()
+
+
+class Texto(unittest.TestCase):
+    def test_tira_marcacao_script_e_estilo(self):
+        corpo = "<title>t</title><style>p{}</style><script>x()</script><p>Olá,  <b>Ana</b></p><p>Tudo bem?</p>"
+        self.assertEqual(ler_email(com_html(corpo)).texto, "Olá, Ana\nTudo bem?")
+
+    def test_html_tem_preferencia_sobre_texto_simples(self):
+        email = ler_email(com_partes(
+            "Content-Type: text/plain\n\nversao simples",
+            "Content-Type: text/html\n\n<p>versao html</p>",
+            tipo="alternative",
+        ))
+        self.assertEqual(email.texto, "versao html")
+        self.assertEqual(email.avisos, ["Há também uma versão em texto simples"])
+
+    def test_so_texto_simples(self):
+        email = ler_email(exemplo("falsa-cobranca.eml"))
+        self.assertTrue(email.texto.startswith("Bom dia. Segue em anexo"))
+        self.assertEqual(email.avisos, [])
+
+    def test_codificacao_que_nao_existe(self):
+        for charset in ("nao-existe", "hex", "ascii"):
+            with self.subTest(charset):
+                self.assertTrue(ler_email(com_html(b"<p>ol\xe1</p>", charset)).texto.startswith("ol"))
+
+
+class Links(unittest.TestCase):
+    def links(self, corpo):
+        return ler_email(com_html(corpo)).links
+
+    def test_texto_e_destino(self):
+        self.assertEqual(
+            self.links('<a href="https://x.example/a"><b>Clique</b>\n aqui</a>'),
+            [Link("Clique aqui", "https://x.example/a", "x.example")],
+        )
+
+    def test_formulario(self):
+        self.assertEqual(
+            self.links('<form action="https://x.example/p"><input></form>'),
+            [Link("(formulário)", "https://x.example/p", "x.example")],
+        )
+
+    def test_url_no_texto_simples(self):
+        email = ler_email(b"From: a@x.example\n\nVeja https://x.example/a.")
+        self.assertEqual(email.links, [Link("https://x.example/a", "https://x.example/a", "x.example")])
+
+    def test_texto_simples_so_acrescenta_link_novo(self):
+        email = ler_email(com_partes(
+            "Content-Type: text/plain\n\nhttps://x.example/a https://y.example/b",
+            'Content-Type: text/html\n\n<a href="https://x.example/a">Veja</a>',
+            tipo="alternative",
+        ))
+        self.assertEqual([link.url for link in email.links], ["https://x.example/a", "https://y.example/b"])
+
+    def test_url_malformada_fica_na_lista_sem_dominio(self):
+        self.assertEqual(self.links('<a href="https://[ruim">x</a>'), [Link("x", "https://[ruim", "")])
+
+    def test_dominio_como_o_navegador_entende(self):
+        casos = {
+            "https://banco.example@mal.example/": "mal.example",
+            "https://Mal.Example.:8080/": "mal.example",
+            "https:\\\\mal.example\\a": "mal.example",
+            " ht\ntps://mal.example/ ": "mal.example",
+            "//mal.example/a": "mal.example",
+        }
+        for url, dominio in casos.items():
+            with self.subTest(url):
+                self.assertEqual([link.dominio for link in self.links(f'<a href="{url}">x</a>')], [dominio])
+
+    def test_ignora_o_que_nao_abre_pagina(self):
+        corpo = "".join(f'<a href="{url}">x</a>' for url in ("mailto:a@x.example", "TEL:123", "#topo", "", "cid:1"))
+        self.assertEqual(self.links(corpo + "<a>x</a>"), [])
+
+    def test_link_repetido_aparece_uma_vez(self):
+        self.assertEqual(len(self.links('<a href="https://x.example/">x</a>' * 3)), 1)
+
+    def test_link_sem_fechamento(self):
+        self.assertEqual(
+            [link.texto for link in self.links('<a href="https://x.example/1">um <a href="https://x.example/2">dois')],
+            ["um", "dois"],
+        )
+
+
+class Anexos(unittest.TestCase):
+    def test_nome_tamanho_e_hash(self):
+        conteudo = b"Arquivo de teste inofensivo."
+        [anexo] = ler_email(exemplo("falsa-cobranca.eml")).anexos
+        self.assertEqual(anexo.nome, "boleto.pdf.exe")
+        self.assertEqual(anexo.tipo, "application/octet-stream")
+        self.assertEqual(anexo.tamanho, len(conteudo))
+        self.assertEqual(anexo.sha256, hashlib.sha256(conteudo).hexdigest())
+
+    def test_imagem_embutida(self):
+        email = ler_email(com_partes(
+            "Content-Type: text/html\n\n<p>oi</p>",
+            'Content-Type: image/png; name="logo.png"\nContent-Disposition: inline\n\nx',
+        ))
+        self.assertEqual([anexo.nome for anexo in email.anexos], ["logo.png"])
+
+    def test_html_anexado_nao_se_mistura_com_o_corpo(self):
+        email = ler_email(com_partes(
+            "Content-Type: text/plain\n\ncorpo",
+            'Content-Type: text/html\nContent-Disposition: attachment; filename="a.html"\n\n<a href="https://x.example">x</a>',
+        ))
+        self.assertEqual((email.texto, email.links), ("corpo", []))
+        self.assertEqual([(anexo.nome, anexo.tipo) for anexo in email.anexos], [("a.html", "text/html")])
+
+    def test_email_anexado_nao_e_analisado(self):
+        email = ler_email(com_partes(
+            "Content-Type: text/plain\n\nveja o anexo",
+            'Content-Type: message/rfc822\nContent-Disposition: attachment; filename="o.eml"\n\nSubject: x\n\nhttps://x.example',
+        ))
+        self.assertEqual(email.links, [])
+        self.assertEqual([(a.nome, a.tipo, a.sha256) for a in email.anexos], [("o.eml", "message/rfc822", "")])
+        self.assertEqual(email.avisos, ["Há um e-mail anexado, que não foi analisado"])
 
 
 if __name__ == "__main__":
