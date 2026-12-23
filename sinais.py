@@ -4,6 +4,7 @@ Cada sinal recebe o e-mail já lido e devolve uma frase com o motivo, ou None se
 """
 
 import re
+from urllib.parse import unquote
 
 EXTENSOES_PERIGOSAS = (
     ".exe", ".scr", ".com", ".pif", ".msi", ".bat", ".cmd",  # programas
@@ -119,5 +120,19 @@ def sinal_link_suspeito(email) -> str | None:
         # 2. O domínio contém prefixo Punycode ou caracteres não ASCII
         if "xn--" in link.dominio or not link.dominio.isascii():
             return f"O domínio {link.dominio} usa letras que podem imitar outras"
+
+    return None
+
+
+def sinal_vitima_no_link(email) -> str | None:
+    """Fraco: um link leva o endereço de quem recebeu o e-mail."""
+    for link in email.links:
+        url = unquote(link.url).lower()  # %40 vira @
+
+        for destinatario in email.destinatarios:
+            destinatario = destinatario.strip().lower()
+
+            if destinatario and destinatario in url:
+                return f"Um link para {link.dominio} contém o endereço do destinatário {destinatario}"
 
     return None

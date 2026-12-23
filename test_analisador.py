@@ -27,6 +27,7 @@ from sinais import (
     sinal_nome_remetente,
     sinal_reply_to,
     sinal_spf_dkim,
+    sinal_vitima_no_link,
 )
 
 EXEMPLOS = Path(__file__).parent / "exemplos"
@@ -96,6 +97,10 @@ class Cabecalhos(unittest.TestCase):
         self.assertEqual(email.message_id, "<7f3a@envio.mal.example>")
         self.assertEqual(email.sha256, hashlib.sha256(dados).hexdigest())
         self.assertEqual(email.avisos, [])
+
+    def test_delivered_to_sem_endereco_e_ignorado(self):
+        email = ler_email(b"From: a@b.example\nDelivered-To: \nDelivered-To: Ana@destino.example\n\noi")
+        self.assertEqual(email.destinatarios, ["ana@destino.example"])
 
     def test_reply_to(self):
         self.assertEqual(ler_email(exemplo("newsletter.eml")).reply_to, ["atendimento@suporte.example"])
@@ -573,6 +578,32 @@ class SinalLinkSuspeito(unittest.TestCase):
 
     def test_sem_dominio_ou_sem_link(self):
         self.assertIsNone(self.sinal(""))
+        self.assertIsNone(self.sinal())
+
+
+class SinalVitimaNoLink(unittest.TestCase):
+    def sinal(self, *urls, destinatarios=("ana@destino.example",)):
+        links = [Link("Entrar", url, "mal.example") for url in urls]
+        return sinal_vitima_no_link(Email(destinatarios=list(destinatarios), links=links))
+
+    def test_endereco_no_link(self):
+        for fim in ("#ana@destino.example", "?e=ana%40destino.example", "?e=Ana@Destino.example"):
+            with self.subTest(fim):
+                self.assertIn("ana@destino.example", self.sinal("https://mal.example/" + fim) or "")
+
+    def test_procura_em_todos_os_links_e_destinatarios(self):
+        motivo = self.sinal(
+            "https://mal.example/",
+            "https://mal.example/#ana@destino.example",
+            destinatarios=["rui@destino.example", "ana@destino.example"],
+        )
+        self.assertIn("ana@destino.example", motivo or "")
+
+    def test_link_sem_o_endereco(self):
+        self.assertIsNone(self.sinal("https://mal.example/#outra@destino.example"))
+
+    def test_sem_destinatario_ou_sem_link(self):
+        self.assertIsNone(self.sinal("https://mal.example/", destinatarios=[]))
         self.assertIsNone(self.sinal())
 
 

@@ -284,7 +284,7 @@ def ler_email(dados: bytes, servidor_confiavel: str | None = None) -> Email:
         avisos.insert(0, "Mais de um remetente")
 
     destinatarios = [endereco for _, endereco in _enderecos(mensagem, "To")]
-    destinatarios += [valor.strip("<>").lower() for valor in _textos(mensagem, "Delivered-To")]
+    destinatarios += [valor.strip("<>").lower() for valor in _textos(mensagem, "Delivered-To") if "@" in valor]
 
     autenticacao_bruta = _textos(mensagem, "Authentication-Results")
     autenticacao = ler_autenticacao(autenticacao_bruta, servidor_confiavel)
