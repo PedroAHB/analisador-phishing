@@ -19,51 +19,59 @@ Você não precisa saber programar. São quatro passos.
 
 **3. Abra o terminal na pasta do projeto.** Entre na pasta extraída até ver o arquivo `analisador.py`. Clique na barra de endereço da janela, digite `powershell` e aperte Enter.
 
-**4. Teste com um golpe de mentira.** Copie esta linha, cole no terminal e aperte Enter:
+**4. Rode o programa.** Digite no terminal e aperte Enter:
 
 ```
-python analisador.py exemplos/falso-banco.eml --servidor-confiavel mx.destino.example
+python analisador.py
 ```
 
-Se aparecer isto no começo, deu certo:
+Aparece uma lista com golpes de mentira para você testar. Use as setas do teclado para ir até `falso-banco.eml` e aperte Enter. O resultado é este:
 
 ```
-# Relatório de análise
+falso-banco.eml: Provável phishing
 
-**Veredito:** Provável phishing
+  Forte: DMARC falhou
+  Forte: Link disfarçado
 
-- **Forte:** DMARC falhou. `DMARC falhou: a mensagem não passou na validação de autenticação e alinhamento do domínio`
-- **Forte:** Link disfarçado. `O link mostra o domínio banco.example, mas leva para banco.example.mal.example`
+Relatório completo em relatorios\falso-banco.txt
+
+Enter para voltar à lista, Esc para sair
 ```
 
-Testado no Windows, com Python 3.12 e 3.15. No Linux e no Mac, ainda não testados, o comando costuma ser `python3`.
+Testado no Windows, com Python 3.12 e 3.15.
 
-## Como analisar um e-mail seu
+## Como analisar os seus e-mails
 
 **1. Salve o e-mail sem clicar em nada dentro dele.** No Gmail, pelo computador, abra a mensagem, clique nos três pontinhos ao lado de "Responder" e escolha a opção de fazer o download da mensagem. O arquivo termina em `.eml`. Não dê dois cliques nele.
 
-**2. Mova o arquivo para a pasta do projeto** e mude o nome para `suspeito.eml`. Se o Windows não mostrar o final `.eml`, escreva só `suspeito`.
+**2. Mova o arquivo para a pasta `emails`**, dentro da pasta do projeto. Pode colocar vários.
 
-**3. Rode o programa.** Para um e-mail recebido no Gmail:
+**3. Rode `python analisador.py`**, escolha o e-mail com as setas e diga onde você o recebeu.
 
-```
-python analisador.py suspeito.eml --servidor-confiavel mx.google.com --saida relatorio.txt
-```
-
-Para outros serviços:
-
-```
-python analisador.py suspeito.eml --saida relatorio.txt
-```
-
-**4. Abra o `relatorio.txt`**, que aparece na mesma pasta.
+**4. Leia o resultado na tela.** O relatório completo fica na pasta `relatorios`.
 
 <details>
-<summary>O que é o servidor confiável?</summary>
+<summary>Por que o programa pergunta onde recebi o e-mail?</summary>
 
-É o servidor que recebeu o e-mail e anotou se o remetente é verdadeiro (os testes SPF, DKIM e DMARC). O golpista pode escrever uma anotação falsa, então o programa só acredita no servidor que você indicar.
+O servidor que recebe o e-mail anota se o remetente é verdadeiro (os testes SPF, DKIM e DMARC). O golpista pode escrever uma anotação falsa, então o programa só acredita no servidor que você indicar. No Gmail, é o `mx.google.com`.
 
-No Gmail, é o `mx.google.com`. Em outros serviços, é o nome que aparece logo depois do primeiro `Authentication-Results:` do e-mail original, quando houver. Sem essa opção, o programa funciona, mas esses testes aparecem como "não confirmado" e não contam para o veredito.
+Em "Outro serviço", o programa funciona, mas esses testes aparecem como "não confirmado" e não contam para o veredito.
+
+</details>
+
+<details>
+<summary>Usar sem o menu, direto pelo comando</summary>
+
+Serve para o Linux e o Mac, onde o menu não funciona, e para quem sabe o nome do servidor. Nesses sistemas, ainda não testados, o comando costuma ser `python3`.
+
+```
+python analisador.py exemplos/falso-banco.eml --servidor-confiavel mx.destino.example --saida relatorio.txt
+```
+
+| Opção | Para que serve |
+|---|---|
+| `--servidor-confiavel` | Nome que aparece logo depois do primeiro `Authentication-Results:` do e-mail original, quando houver |
+| `--saida` | Grava o relatório em um arquivo, em vez de mostrar na tela |
 
 </details>
 
@@ -81,13 +89,14 @@ No Gmail, é o `mx.google.com`. Em outros serviços, é o nome que aparece logo 
 |---|---|
 | `python` não foi reconhecido ou encontrado | Feche o terminal, abra de novo e tente outra vez. Se continuar, refaça o passo 1 |
 | `can't open file` | O terminal está na pasta errada. Abra-o na pasta em que está o `analisador.py` |
-| `não foi possível ler` | Confira se o nome do e-mail está certo e se ele está na mesma pasta |
+| O meu e-mail não está na lista | Confira se ele está na pasta `emails` e se o nome termina em `.eml` |
+| `informe o arquivo .eml` | O menu precisa do terminal do Windows. Abra o PowerShell, como no passo 3 |
 
 ## Como funciona por dentro
 
 ```mermaid
 flowchart TD
-    A(["E-mail suspeito (.eml)"]) --> B["<b>1. Lê o e-mail</b><br>remetente, texto, links e anexos"]
+    A(["Você escolhe o e-mail<br>no menu"]) --> B["<b>1. Lê o e-mail</b><br>remetente, texto, links e anexos"]
     B --> C{"<b>2. O servidor confiável<br>anotou o resultado?</b>"}
     C -->|Sim| D["Usa SPF, DKIM e DMARC"]
     C -->|Não| E["Marca como<br>não confirmado"]
@@ -100,7 +109,7 @@ flowchart TD
     H --> K["<b>5. Monta o relatório</b><br>links desarmados e o que fazer"]
     I --> K
     J --> K
-    K --> L(["Relatório na tela ou em arquivo"])
+    K --> L(["Resultado na tela e<br>relatório em arquivo"])
 
     classDef perigo fill:#b42318,stroke:#7a1610,color:#ffffff
     classDef atencao fill:#f5b83d,stroke:#9a6b00,color:#1f1f1f
@@ -175,9 +184,11 @@ flowchart TD
 | Arquivo | O que tem |
 |---|---|
 | [analisador.py](analisador.py) | Leitura do e-mail, relatório e linha de comando |
+| [menu.py](menu.py) | Menu com as setas do teclado |
 | [sinais.py](sinais.py) | Os nove sinais e a regra do veredito |
-| [test_analisador.py](test_analisador.py) | Testes. Para rodar: `python -m unittest` |
-| [exemplos/](exemplos) | E-mails fictícios usados nos testes |
+| [test_analisador.py](test_analisador.py) e [test_menu.py](test_menu.py) | Testes. Para rodar: `python -m unittest` |
+| [emails/](emails) | Onde você coloca os seus e-mails |
+| [exemplos/](exemplos) | E-mails fictícios, para testar o programa |
 | [casos/](casos) | Investigações de golpes reais |
 
 ## Créditos

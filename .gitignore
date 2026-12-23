@@ -2,6 +2,8 @@ docs/
 amostras-reais/
 __pycache__/
 
-# e-mail e relatório de quem segue o passo a passo do README
-/suspeito.eml
+# e-mails e relatórios de quem usa o menu: nunca publicar
+/emails/*
+!/emails/LEIA-ME.txt
+/relatorios/
 /relatorio.txt

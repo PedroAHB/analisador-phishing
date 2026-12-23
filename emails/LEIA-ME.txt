@@ -1,0 +1,4 @@
+Coloque nesta pasta os e-mails que você quer analisar, em .eml.
+Depois, abra o terminal na pasta do projeto e rode: python analisador.py
+
+Não abra os e-mails com dois cliques.

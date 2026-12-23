@@ -5,7 +5,8 @@ O arquivo segue a ordem do trabalho:
 2. corpo: texto, links e anexos;
 3. ler_email, que junta tudo em um objeto Email;
 4. relatório, com o conteúdo do e-mail neutralizado;
-5. main, que recebe o comando do terminal.
+5. analisar, que faz os passos acima com um arquivo;
+6. main, que recebe o comando do terminal ou abre o menu.
 """
 
 import argparse
@@ -19,6 +20,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import menu
 from sinais import PROVAVEL, SEM_SINAIS, SUSPEITO, avaliar, sem_invisiveis
 
 Achados = list[tuple[str, str]]  # (nome do sinal, motivo)
@@ -481,33 +483,48 @@ def gerar_relatorio(email: Email, veredito: str, fortes: Achados, fracos: Achado
     return "\n\n".join(secao for secao in secoes if secao) + "\n"
 
 
+def analisar(arquivo: Path, servidor_confiavel: str | None = None) -> tuple[str, Achados, Achados, str]:
+    """Devolve o veredito, os sinais fortes, os fracos e o relatório. Se não der, ValueError diz o motivo."""
+    try:
+        dados = arquivo.read_bytes()
+    except OSError:
+        raise ValueError(f"não foi possível ler {arquivo}. Confira o caminho e a permissão") from None
+
+    try:
+        email = ler_email(dados, servidor_confiavel)
+    except (IndexError, RecursionError):  # a biblioteca do Python falha com alguns e-mails malformados
+        raise ValueError(f"{arquivo} tem partes ou cabeçalhos malformados e não pode ser analisado") from None
+
+    veredito, fortes, fracos = avaliar(email)
+    return veredito, fortes, fracos, gerar_relatorio(email, veredito, fortes, fracos)
+
+
 def _erro(mensagem: str) -> int:
     print(f"Erro: {mensagem}", file=sys.stderr)
     return 1
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Analisa o arquivo pedido no terminal. Devolve 0 se deu certo e 1 se houve erro."""
+    """Analisa o arquivo pedido, ou abre o menu se não houver um. Devolve 0 se deu certo e 1 se houve erro."""
     comando = argparse.ArgumentParser(description="Analisa um e-mail suspeito, sem abrir links nem anexos.")
-    comando.add_argument("arquivo", type=Path, help="e-mail original, em .eml")
+    comando.add_argument("arquivo", type=Path, nargs="?", help="e-mail original, em .eml; sem ele, abre o menu")
     comando.add_argument("--servidor-confiavel", help="servidor que recebeu o e-mail, como mx.google.com")
     comando.add_argument("--saida", type=Path, help="arquivo para gravar o relatório; sem ele, aparece na tela")
     opcoes = comando.parse_args(argv)
 
-    try:
-        dados = opcoes.arquivo.read_bytes()
-    except OSError:
-        return _erro(f"não foi possível ler {opcoes.arquivo}. Confira o caminho e a permissão")
+    if not opcoes.arquivo:
+        if opcoes.servidor_confiavel or opcoes.saida or not menu.disponivel():
+            comando.error("informe o arquivo .eml. O menu abre sem nenhuma opção, no terminal do Windows")
+        try:
+            return menu.abrir(analisar)
+        except KeyboardInterrupt:  # Ctrl+C é só outro jeito de sair
+            return 0
 
     try:
-        email = ler_email(dados, opcoes.servidor_confiavel)
+        veredito, _, _, relatorio = analisar(opcoes.arquivo, opcoes.servidor_confiavel)
     except ValueError as erro:
         return _erro(str(erro))
-    except (IndexError, RecursionError):  # a biblioteca do Python falha com alguns e-mails malformados
-        return _erro(f"{opcoes.arquivo} tem partes ou cabeçalhos malformados e não pode ser analisado")
 
-    veredito, fortes, fracos = avaliar(email)
-    relatorio = gerar_relatorio(email, veredito, fortes, fracos)
     if not opcoes.saida:
         print(relatorio, end="")
         return 0
