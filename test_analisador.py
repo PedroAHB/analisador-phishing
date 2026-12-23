@@ -15,7 +15,7 @@ from analisador import (
     ler_email,
     neutralizar,
 )
-from sinais import mesmo_dominio
+from sinais import mesmo_dominio, sinal_reply_to
 
 EXEMPLOS = Path(__file__).parent / "exemplos"
 MX = "mx.destino.example"
@@ -369,6 +369,26 @@ class MesmoDominio(unittest.TestCase):
         self.assertFalse(mesmo_dominio("", "loja.com"))
         self.assertFalse(mesmo_dominio("loja.com", ""))
         self.assertFalse(mesmo_dominio("", ""))
+
+
+class SinalReplyTo(unittest.TestCase):
+    def sinal(self, *reply_to, remetente="a@banco.example"):
+        return sinal_reply_to(Email(remetente=remetente, reply_to=list(reply_to)))
+
+    def test_resposta_para_outro_dominio(self):
+        self.assertIn("b@mal.example", self.sinal("b@mal.example") or "")
+
+    def test_procura_em_todos_os_enderecos(self):
+        self.assertIn("b@mal.example", self.sinal("a@banco.example", "b@mal.example") or "")
+
+    def test_sem_reply_to(self):
+        self.assertIsNone(self.sinal())
+
+    def test_subdominio_do_remetente(self):
+        self.assertIsNone(self.sinal("b@mail.banco.example"))
+
+    def test_remetente_nao_identificado(self):
+        self.assertIsNone(self.sinal("b@mal.example", remetente=""))
 
 
 if __name__ == "__main__":
