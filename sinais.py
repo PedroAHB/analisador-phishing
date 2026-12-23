@@ -20,3 +20,18 @@ def sinal_reply_to(email) -> str | None:
             return f"Remetente {email.remetente}, mas a resposta vai para {endereco}"
 
     return None
+
+
+def sinal_spf_dkim(email) -> str | None:
+    """Fraco: SPF ou DKIM falhou, sem falha de DMARC, segundo o servidor confiável."""
+
+    if not email.autenticacao_confiavel or email.autenticacao["dmarc"] == "fail":
+        return None
+
+    if email.autenticacao["spf"] in ("fail", "softfail"):
+        return "SPF falhou: o domínio do Return-Path não autoriza o servidor que enviou"
+
+    if email.autenticacao["dkim"] == "fail":
+        return "DKIM falhou: a assinatura do e-mail não confere"
+
+    return None

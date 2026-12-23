@@ -15,7 +15,7 @@ from analisador import (
     ler_email,
     neutralizar,
 )
-from sinais import mesmo_dominio, sinal_reply_to
+from sinais import mesmo_dominio, sinal_reply_to, sinal_spf_dkim
 
 EXEMPLOS = Path(__file__).parent / "exemplos"
 MX = "mx.destino.example"
@@ -389,6 +389,35 @@ class SinalReplyTo(unittest.TestCase):
 
     def test_remetente_nao_identificado(self):
         self.assertIsNone(self.sinal("b@mal.example", remetente=""))
+
+
+def com_autenticacao(spf="pass", dkim="pass", dmarc="pass"):
+    return Email(autenticacao={"spf": spf, "dkim": dkim, "dmarc": dmarc}, autenticacao_confiavel=True)
+
+
+class SinalSpfDkim(unittest.TestCase):
+    def test_spf_falhou(self):
+        for resultado in ("fail", "softfail"):
+            with self.subTest(resultado):
+                self.assertIn("SPF", sinal_spf_dkim(com_autenticacao(spf=resultado)) or "")
+
+    def test_dkim_falhou(self):
+        self.assertIn("DKIM", sinal_spf_dkim(com_autenticacao(dkim="fail")) or "")
+
+    def test_dominio_sem_dmarc(self):
+        self.assertIn("SPF", sinal_spf_dkim(com_autenticacao(spf="fail", dmarc="none")) or "")
+
+    def test_tudo_certo(self):
+        self.assertIsNone(sinal_spf_dkim(com_autenticacao()))
+
+    def test_ausencia_de_resultado_nao_e_falha(self):
+        self.assertIsNone(sinal_spf_dkim(com_autenticacao(spf="none", dkim="none", dmarc="none")))
+
+    def test_falha_de_dmarc_ja_e_outro_sinal(self):
+        self.assertIsNone(sinal_spf_dkim(com_autenticacao(spf="fail", dkim="fail", dmarc="fail")))
+
+    def test_resultado_nao_confirmado(self):
+        self.assertIsNone(sinal_spf_dkim(Email()))
 
 
 if __name__ == "__main__":
