@@ -34,8 +34,10 @@ from sinais import (
     dominios_no_texto,
     e_ip,
     mesmo_dominio,
+    nome_da_empresa,
     sinal_anexo_perigoso,
     sinal_dmarc,
+    sinal_empresa_da_vitima,
     sinal_link_disfarcado,
     sinal_link_suspeito,
     sinal_nome_remetente,
@@ -630,6 +632,57 @@ class SinalLinkSuspeito(unittest.TestCase):
     def test_sem_dominio_ou_sem_link(self):
         self.assertIsNone(self.sinal(""))
         self.assertIsNone(self.sinal())
+
+
+class NomeDaEmpresa(unittest.TestCase):
+    def test_parte_do_dominio_que_da_nome_a_empresa(self):
+        for dominio, nome in (
+            ("empresa.example", "empresa"),
+            ("Empresa.com.br", "empresa"),
+            ("mail.empresa.com.br", "empresa"),
+            ("www.ibm.com", "ibm"),
+            ("localhost", ""),
+            ("", ""),
+        ):
+            with self.subTest(dominio=dominio):
+                self.assertEqual(nome_da_empresa(dominio), nome)
+
+
+class SinalEmpresaDaVitima(unittest.TestCase):
+    def sinal(self, nome, remetente="aviso@mal.example", destinatarios=("ana@empresa.example",)):
+        return sinal_empresa_da_vitima(
+            Email(nome_remetente=nome, remetente=remetente, destinatarios=list(destinatarios))
+        )
+
+    def test_nome_cita_a_empresa_e_o_email_vem_de_fora(self):
+        for nome in ("Suporte Empresa", "EMPRESA - TI", "Webmail (empresa)", "Empre\u200bsa"):
+            with self.subTest(nome=nome):
+                motivo = self.sinal(nome)
+                self.assertIsNotNone(motivo)
+                self.assertIn("empresa", motivo.lower())
+                self.assertIn("mal.example", motivo)
+
+    def test_email_que_vem_da_propria_empresa(self):
+        for remetente in ("ti@empresa.example", "ti@mail.empresa.example"):
+            with self.subTest(remetente=remetente):
+                self.assertIsNone(self.sinal("Suporte Empresa", remetente))
+
+    def test_nome_sem_a_empresa(self):
+        for nome in ("", "Suporte", "Empresarial Seguros"):  # empresarial não é empresa
+            with self.subTest(nome=nome):
+                self.assertIsNone(self.sinal(nome))
+
+    def test_confere_todos_os_destinatarios(self):
+        self.assertIsNotNone(self.sinal("Suporte Empresa", destinatarios=("bia@outra.example", "ana@empresa.example")))
+
+    def test_sem_remetente_ou_sem_destinatario(self):
+        self.assertIsNone(self.sinal("Suporte Empresa", remetente=""))
+        self.assertIsNone(self.sinal("Suporte Empresa", destinatarios=()))
+        self.assertIsNone(self.sinal("", destinatarios=("ana@localhost",)))
+
+    def test_sinal_e_fraco(self):
+        email = Email(nome_remetente="Suporte Empresa", remetente="aviso@mal.example", destinatarios=["ana@empresa.example"])
+        self.assertEqual(avaliar(email)[0], SUSPEITO)
 
 
 class SinalVitimaNoLink(unittest.TestCase):

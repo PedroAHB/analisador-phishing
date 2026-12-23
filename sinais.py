@@ -70,6 +70,14 @@ def dominio_mostrado(texto: str) -> str:
     return dominios[0].removeprefix("www.") if dominios else ""
 
 
+def nome_da_empresa(dominio: str) -> str:
+    """Devolve a parte do domínio que dá nome à empresa: mail.loja.com.br vira loja."""
+    partes = dominio.lower().split(".")[:-1]  # tira o final: br, com, org
+    if len(partes) > 1 and partes[-1] in ("com", "org", "net", "gov", "edu", "co"):  # .com.br, .co.uk
+        partes.pop()
+    return partes[-1] if partes else ""
+
+
 def e_ip(dominio: str) -> bool:
     """Diz se o navegador trataria o domínio como um endereço IP."""
     if ":" in dominio:  # IPv6
@@ -165,6 +173,22 @@ def sinal_vitima_no_link(email) -> str | None:
     return None
 
 
+def sinal_empresa_da_vitima(email) -> str | None:
+    """Fraco: o nome do remetente cita a empresa de quem recebeu, mas o e-mail vem de outro domínio."""
+    dominio_real = dominio_do_endereco(email.remetente)
+    # palavras inteiras, para "Empresarial" não ser confundido com "Empresa"
+    palavras = re.findall(r"\w+", sem_invisiveis(email.nome_remetente).lower())
+
+    for destinatario in email.destinatarios:
+        dominio_da_vitima = dominio_do_endereco(destinatario)
+        empresa = nome_da_empresa(dominio_da_vitima)
+
+        if empresa in palavras and dominios_diferentes(dominio_da_vitima, dominio_real):
+            return f"Nome do remetente cita {empresa}, a empresa do destinatário, mas o e-mail vem de {dominio_real}"
+
+    return None
+
+
 def sinal_link_disfarcado(email) -> str | None:
     """Forte: o texto do link mostra um domínio, mas o destino é outro."""
     for link in email.links:
@@ -191,6 +215,7 @@ SINAIS_FRACOS = {
     "SPF ou DKIM falhou": sinal_spf_dkim,
     "Link suspeito": sinal_link_suspeito,
     "E-mail da vítima no link": sinal_vitima_no_link,
+    "Nome da empresa da vítima": sinal_empresa_da_vitima,
 }
 
 
