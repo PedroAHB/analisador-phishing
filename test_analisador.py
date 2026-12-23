@@ -1,5 +1,11 @@
+import contextlib
 import hashlib
+import io
+import os
 import re
+import subprocess
+import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -13,6 +19,7 @@ from analisador import (
     gerar_relatorio,
     ler_autenticacao,
     ler_email,
+    main,
     neutralizar,
 )
 import sinais
@@ -347,7 +354,7 @@ class Relatorio(unittest.TestCase):
         self.assertIn("- **Forte:** DMARC falhou. `motivo um`", relatorio)
         self.assertEqual(
             re.findall(r"^## (.+)$", relatorio, re.MULTILINE),
-            ["Identificação", "Autenticação", "Caminho", "Texto da mensagem", "Links", "Anexos"],
+            ["Identificação", "Autenticação", "Caminho", "Texto da mensagem", "Links", "Anexos", "O que fazer"],
         )
         self.assertIn("DMARC: `fail`", relatorio)
         self.assertNotIn("não confirmado", relatorio)
@@ -719,6 +726,99 @@ class Avaliar(unittest.TestCase):
         for nome, veredito in esperados.items():
             with self.subTest(nome):
                 self.assertEqual(avaliar(ler_email(exemplo(nome), MX))[0], veredito)
+
+
+class LinhaDeComando(unittest.TestCase):
+    def setUp(self):
+        pasta = tempfile.TemporaryDirectory()
+        self.addCleanup(pasta.cleanup)
+        self.pasta = Path(pasta.name)
+
+    def rodar(self, *argumentos):
+        """Devolve o código de saída, o que foi para a tela e a mensagem de erro."""
+        saida, erro = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(saida), contextlib.redirect_stderr(erro):
+            codigo = main([str(argumento) for argumento in argumentos])
+        return codigo, saida.getvalue(), erro.getvalue()
+
+    def arquivo(self, dados):
+        caminho = self.pasta / "email.eml"
+        caminho.write_bytes(dados)
+        return caminho
+
+    def test_exemplos(self):
+        esperados = {
+            "legitimo.eml": (SEM_SINAIS, 0, 0),
+            "falso-banco.eml": (PROVAVEL, 2, 0),
+            "falsa-cobranca.eml": (SUSPEITO, 1, 1),
+            "autenticacao-forjada.eml": (SEM_SINAIS, 0, 0),
+            "newsletter.eml": (SUSPEITO, 1, 1),
+        }
+        for nome, (veredito, fortes, fracos) in esperados.items():
+            with self.subTest(nome):
+                codigo, relatorio, erro = self.rodar(EXEMPLOS / nome, "--servidor-confiavel", MX)
+                self.assertEqual((codigo, erro), (0, ""))
+                self.assertIn(f"**Veredito:** {veredito}\n", relatorio)
+                self.assertEqual(relatorio.count("- **Forte:**"), fortes)
+                self.assertEqual(relatorio.count("- **Fraco:**"), fracos)
+                self.assertEqual("não confirmado" in relatorio, nome == "autenticacao-forjada.eml")
+                self.assertEqual("não quer dizer que o e-mail é seguro" in relatorio, veredito == SEM_SINAIS)
+                self.assertIn("## O que fazer\n\n1. ", relatorio)
+
+    def test_sem_servidor_confiavel(self):
+        codigo, relatorio, _ = self.rodar(EXEMPLOS / "falso-banco.eml")
+        self.assertEqual(codigo, 0)
+        self.assertIn("não confirmado", relatorio)
+
+    def test_grava_o_relatorio_em_utf8(self):
+        entrada = self.arquivo("From: a@x.example\nSubject: Prêmio 🎁\n\n".encode() + b"oi \xff\xfe")
+        saida = self.pasta / "relatorio.md"
+        codigo, _, _ = self.rodar(entrada, "--saida", saida)
+        self.assertEqual(codigo, 0)
+        self.assertIn("Prêmio 🎁", saida.read_text(encoding="utf-8"))
+
+    def test_erros_nao_geram_relatorio(self):
+        aninhado = b"From: a@x.example\n" + b"".join(
+            b'Content-Type: multipart/mixed; boundary="b%d"\n\n--b%d\n' % (i, i) for i in range(3000)
+        )
+        casos = {
+            "nao-existe.eml. Confira o caminho": self.pasta / "nao-existe.eml",
+            "não parece ser um e-mail": self.arquivo(b"lista de compras\n"),
+        }
+        profundo = self.pasta / "profundo.eml"
+        profundo.write_bytes(aninhado)
+        casos["partes demais"] = profundo
+        saida = self.pasta / "relatorio.md"
+        for mensagem, entrada in casos.items():
+            with self.subTest(mensagem):
+                codigo, tela, erro = self.rodar(entrada, "--saida", saida)
+                self.assertEqual((codigo, tela), (1, ""))
+                self.assertIn(mensagem, erro)
+                self.assertFalse(saida.exists())
+
+    def test_nao_grava_por_cima_do_email(self):
+        dados = exemplo("legitimo.eml")
+        entrada = self.arquivo(dados)
+        codigo, _, erro = self.rodar(entrada, "--saida", self.pasta / ".." / self.pasta.name / "email.eml")
+        self.assertEqual(codigo, 1)
+        self.assertIn("por cima", erro)
+        self.assertEqual(entrada.read_bytes(), dados)
+
+    def test_pasta_de_saida_inexistente(self):
+        codigo, _, erro = self.rodar(EXEMPLOS / "legitimo.eml", "--saida", self.pasta / "nao" / "existe.md")
+        self.assertEqual(codigo, 1)
+        self.assertIn("não foi possível gravar", erro)
+        self.assertIn("Confira o caminho", erro)
+
+    def test_emoji_na_saida_redirecionada(self):
+        # sem ajuste, o Windows usa uma codificação sem emoji quando a saída vai para outro programa
+        entrada = self.arquivo("From: a@x.example\nSubject: Prêmio 🎁\n\noi".encode())
+        resultado = subprocess.run(
+            [sys.executable, EXEMPLOS.parent / "analisador.py", entrada],
+            capture_output=True, env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+        )
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertIn("Prêmio 🎁", resultado.stdout.decode("utf-8"))
 
 
 if __name__ == "__main__":

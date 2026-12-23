@@ -4,16 +4,22 @@ O arquivo segue a ordem do trabalho:
 1. autenticação: SPF, DKIM e DMARC;
 2. corpo: texto, links e anexos;
 3. ler_email, que junta tudo em um objeto Email;
-4. relatório, com o conteúdo do e-mail neutralizado.
+4. relatório, com o conteúdo do e-mail neutralizado;
+5. main, que recebe o comando do terminal.
 """
 
+import argparse
 import hashlib
 import re
+import sys
 import unicodedata
 from dataclasses import dataclass, field
 from email import message_from_bytes, policy
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import urlsplit
+
+from sinais import PROVAVEL, SEM_SINAIS, SUSPEITO, avaliar
 
 Achados = list[tuple[str, str]]  # (nome do sinal, motivo)
 
@@ -21,6 +27,27 @@ CABECALHOS_DE_EMAIL = ("From", "Received", "Subject", "Date", "Message-ID")
 LIMITE_DO_TEXTO = 3000
 TAGS_INVISIVEIS = {"script", "style", "title"}
 TAGS_DE_BLOCO = {"p", "div", "br", "tr", "li", "table", "h1", "h2", "h3", "h4", "h5", "h6"}
+
+# o que o analista deve fazer em cada veredito
+ROTEIROS = {
+    PROVAVEL: """\
+1. Não clicar, não responder e guardar o arquivo `.eml` original.
+2. Procurar quem mais recebeu, pelo remetente, assunto, link e hash do anexo.
+3. Bloquear o remetente, o domínio e o link, e remover a mensagem das caixas de entrada.
+4. Descobrir se alguém clicou, digitou a senha ou abriu o anexo.
+5. Se alguém digitou a senha: trocar a senha, encerrar as sessões abertas e revisar o MFA.
+6. Se alguém abriu o anexo: isolar a máquina e procurar no SIEM novos processos, PowerShell e persistência.
+7. Registrar o caso e avisar os usuários.""",
+    SUSPEITO: """\
+1. Não clicar nem responder até concluir a análise.
+2. Confirmar com o suposto remetente por outro canal, nunca respondendo ao e-mail.
+3. Avaliar os sinais e o texto da mensagem.
+4. Se for golpe, seguir o roteiro de "Provável phishing". Se não for, anotar o falso positivo e o motivo.""",
+    SEM_SINAIS: """\
+1. Lembrar que o e-mail ainda pode ser um golpe que o programa não reconhece.
+2. Ler o texto: há pressa, ameaça ou pedido de senha, pagamento ou dado pessoal?
+3. Na dúvida, tratar como "Suspeito".""",
+}
 
 
 @dataclass
@@ -413,9 +440,11 @@ def _secao_anexos(email: Email) -> str:
 def gerar_relatorio(email: Email, veredito: str, fortes: Achados, fracos: Achados) -> str:
     """Monta o relatório. Tudo que vem do e-mail passa por neutralizar ou bloco."""
     links = [f"{_codigo(link.texto)} → {_codigo(link.url)}" for link in email.links]
+    ressalva = "Isso não quer dizer que o e-mail é seguro." if veredito == SEM_SINAIS else ""
     secoes = [
         "# Relatório de análise",
         f"**Veredito:** {veredito}",
+        ressalva,
         _secao_sinais(fortes, fracos),
         "## Identificação",
         _secao_identificacao(email),
@@ -429,5 +458,53 @@ def gerar_relatorio(email: Email, veredito: str, fortes: Achados, fracos: Achado
         _lista(links),
         "## Anexos",
         _secao_anexos(email),
+        "## O que fazer",
+        ROTEIROS[veredito],
     ]
     return "\n\n".join(secao for secao in secoes if secao) + "\n"
+
+
+def _erro(mensagem: str) -> int:
+    print(f"Erro: {mensagem}", file=sys.stderr)
+    return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Analisa o arquivo pedido no terminal. Devolve 0 se deu certo e 1 se houve erro."""
+    comando = argparse.ArgumentParser(description="Analisa um e-mail suspeito, sem abrir links nem anexos.")
+    comando.add_argument("arquivo", type=Path, help="e-mail original, em .eml")
+    comando.add_argument("--servidor-confiavel", help="servidor que recebeu o e-mail, como mx.google.com")
+    comando.add_argument("--saida", type=Path, help="arquivo para gravar o relatório; sem ele, aparece na tela")
+    opcoes = comando.parse_args(argv)
+
+    try:
+        dados = opcoes.arquivo.read_bytes()
+    except OSError:
+        return _erro(f"não foi possível ler {opcoes.arquivo}. Confira o caminho e a permissão")
+
+    try:
+        email = ler_email(dados, opcoes.servidor_confiavel)
+    except ValueError as erro:
+        return _erro(str(erro))
+    except RecursionError:
+        return _erro("o e-mail tem partes demais, uma dentro da outra, e não pode ser analisado")
+
+    veredito, fortes, fracos = avaliar(email)
+    relatorio = gerar_relatorio(email, veredito, fortes, fracos)
+    if not opcoes.saida:
+        print(relatorio, end="")
+        return 0
+
+    try:
+        if opcoes.saida.exists() and opcoes.saida.samefile(opcoes.arquivo):
+            return _erro("o relatório seria gravado por cima do e-mail; escolha outro nome")
+        opcoes.saida.write_text(relatorio, encoding="utf-8")
+    except OSError:
+        return _erro(f"não foi possível gravar {opcoes.saida}. Confira o caminho e a permissão")
+    print(f"{veredito}. Relatório gravado em {opcoes.saida}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")  # o padrão do Windows pode não ter emoji
+    sys.exit(main())
