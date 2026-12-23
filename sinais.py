@@ -35,3 +35,15 @@ def sinal_spf_dkim(email) -> str | None:
         return "DKIM falhou: a assinatura do e-mail não confere"
 
     return None
+
+
+def sinal_dmarc(email) -> str | None:
+    """Forte: o DMARC falhou, segundo o servidor confiável."""
+
+    if not email.autenticacao_confiavel:
+        return None
+
+    if email.autenticacao["dmarc"] == "fail":
+        return "DMARC falhou: a mensagem não passou na validação de autenticação e alinhamento do domínio."
+
+    return None

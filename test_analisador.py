@@ -15,7 +15,7 @@ from analisador import (
     ler_email,
     neutralizar,
 )
-from sinais import mesmo_dominio, sinal_reply_to, sinal_spf_dkim
+from sinais import mesmo_dominio, sinal_dmarc, sinal_reply_to, sinal_spf_dkim
 
 EXEMPLOS = Path(__file__).parent / "exemplos"
 MX = "mx.destino.example"
@@ -418,6 +418,19 @@ class SinalSpfDkim(unittest.TestCase):
 
     def test_resultado_nao_confirmado(self):
         self.assertIsNone(sinal_spf_dkim(Email()))
+
+
+class SinalDmarc(unittest.TestCase):
+    def test_dmarc_falhou(self):
+        self.assertIn("DMARC", sinal_dmarc(com_autenticacao(dmarc="fail")) or "")
+
+    def test_outros_resultados_nao_sao_falha(self):
+        for resultado in ("pass", "none", "ausente", "permerror"):
+            with self.subTest(resultado):
+                self.assertIsNone(sinal_dmarc(com_autenticacao(dmarc=resultado)))
+
+    def test_resultado_nao_confirmado(self):
+        self.assertIsNone(sinal_dmarc(Email()))
 
 
 if __name__ == "__main__":
