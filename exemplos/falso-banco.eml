@@ -1,0 +1,17 @@
+Return-Path: <envio@mal.example>
+Received: from envio.mal.example (envio.mal.example [192.0.2.66]) by mx.destino.example with ESMTP id b2; Tue, 15 Dec 2026 03:12:09 +0000
+Received: from localhost (unknown [192.0.2.67]) by envio.mal.example with SMTP id x9; Tue, 15 Dec 2026 03:12:07 +0000
+Authentication-Results: mx.destino.example; spf=pass smtp.mailfrom=envio@mal.example; dkim=none; dmarc=fail header.from=banco.example
+From: "Banco Exemplo" <Aviso@banco.example>
+To: ana@destino.example
+Subject: Sua conta será bloqueada hoje
+Date: Tue, 15 Dec 2026 03:12:00 +0000
+Message-ID: <7f3a@envio.mal.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+<html><body>
+<p>Prezado cliente, detectamos um acesso incomum. Confirme seus dados em até 24 horas.</p>
+<p><a href="https://banco.example.mal.example/login">https://banco.example</a></p>
+</body></html>

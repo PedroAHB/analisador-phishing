@@ -1,0 +1,13 @@
+Return-Path: <rh@mal.example>
+Received: from mx.mal.example (mx.mal.example [192.0.2.90]) by mx.destino.example with ESMTP id d4; Thu, 17 Dec 2026 08:00:03 +0000
+Authentication-Results: mx.mal.example; spf=pass smtp.mailfrom=rh@empresa.example; dkim=pass header.d=empresa.example; dmarc=pass header.from=empresa.example
+From: "Recursos Humanos" <rh@empresa.example>
+To: ana@destino.example
+Subject: Atualização do seu cadastro
+Date: Thu, 17 Dec 2026 08:00:00 +0000
+Message-ID: <cad-5@mx.mal.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Olá. Responda este e-mail com o seu CPF para concluir a atualização do cadastro.

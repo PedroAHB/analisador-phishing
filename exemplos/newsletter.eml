@@ -1,0 +1,17 @@
+Return-Path: <retorno@loja.example>
+Received: from news.loja.example (news.loja.example [192.0.2.11]) by mx.destino.example with ESMTPS id e5; Fri, 18 Dec 2026 10:00:06 +0000
+Authentication-Results: mx.destino.example; spf=pass smtp.mailfrom=retorno@loja.example; dkim=pass header.d=loja.example; dmarc=pass header.from=loja.example
+From: "Loja Exemplo" <novidades@loja.example>
+Reply-To: atendimento@suporte.example
+To: ana@destino.example
+Subject: Ofertas da semana
+Date: Fri, 18 Dec 2026 10:00:00 +0000
+Message-ID: <news-51@loja.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+<html><body>
+<p>As ofertas da semana já estão no site.</p>
+<p><a href="https://cliques.example/abc">https://loja.example</a></p>
+</body></html>

@@ -1,0 +1,16 @@
+Return-Path: <contato@loja.example>
+Received: from mail.loja.example (mail.loja.example [192.0.2.10]) by mx.destino.example with ESMTPS id a1; Mon, 14 Dec 2026 09:00:05 +0000
+Authentication-Results: mx.destino.example; spf=pass smtp.mailfrom=contato@loja.example; dkim=pass header.d=loja.example; dmarc=pass header.from=loja.example
+From: "Loja Exemplo" <contato@loja.example>
+To: ana@destino.example
+Subject: Seu pedido 1042 foi enviado
+Date: Mon, 14 Dec 2026 09:00:00 +0000
+Message-ID: <pedido-1042@loja.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+<html><body>
+<p>Olá, Ana. O pedido 1042 saiu hoje para entrega.</p>
+<p><a href="https://www.loja.example/pedidos/1042">Acompanhar pedido</a></p>
+</body></html>

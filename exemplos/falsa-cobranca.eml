@@ -1,0 +1,26 @@
+Return-Path: <financeiro@cobranca.example>
+Received: from smtp.cobranca.example (smtp.cobranca.example [192.0.2.80]) by mx.destino.example with ESMTPS id c3; Wed, 16 Dec 2026 12:30:04 +0000
+Authentication-Results: mx.destino.example; spf=pass smtp.mailfrom=financeiro@cobranca.example; dkim=pass header.d=cobranca.example; dmarc=pass header.from=cobranca.example
+From: "Setor Financeiro" <financeiro@cobranca.example>
+Reply-To: pagamentos@mal.example
+To: ana@destino.example
+Subject: Boleto vencido
+Date: Wed, 16 Dec 2026 12:30:00 +0000
+Message-ID: <boleto-77@cobranca.example>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="parte"
+
+--parte
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+Bom dia. Segue em anexo o boleto vencido. Regularize hoje para evitar a negativação.
+
+--parte
+Content-Type: application/octet-stream
+Content-Disposition: attachment; filename="boleto.pdf.exe"
+Content-Transfer-Encoding: base64
+
+QXJxdWl2byBkZSB0ZXN0ZSBpbm9mZW5zaXZvLg==
+
+--parte--
