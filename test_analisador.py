@@ -19,9 +19,11 @@ from sinais import (
     dominio_do_endereco,
     dominios_diferentes,
     dominios_no_texto,
+    e_ip,
     mesmo_dominio,
     sinal_anexo_perigoso,
     sinal_dmarc,
+    sinal_link_suspeito,
     sinal_nome_remetente,
     sinal_reply_to,
     sinal_spf_dkim,
@@ -533,6 +535,44 @@ class SinalAnexoPerigoso(unittest.TestCase):
                 self.assertIsNone(self.sinal(nome))
 
     def test_sem_anexo(self):
+        self.assertIsNone(self.sinal())
+
+
+class EnderecoIP(unittest.TestCase):
+    def test_formas_que_o_navegador_trata_como_ip(self):
+        for dominio in ("192.0.2.7", "3221225985", "0xc0000207", "192.0.519", "2001:db8::1"):
+            with self.subTest(dominio):
+                self.assertTrue(e_ip(dominio))
+
+    def test_dominio_comum(self):
+        for dominio in ("banco.example", "123.banco.example", "banco24.example", ""):
+            with self.subTest(dominio):
+                self.assertFalse(e_ip(dominio))
+
+
+class SinalLinkSuspeito(unittest.TestCase):
+    def sinal(self, *dominios):
+        return sinal_link_suspeito(Email(links=[Link("Entrar", f"http://{d}/", d) for d in dominios]))
+
+    def test_link_com_ip(self):
+        for dominio in ("192.0.2.7", "3221225985"):
+            with self.subTest(dominio):
+                self.assertIn("endereço IP", self.sinal(dominio) or "")
+
+    def test_letras_que_imitam_outras(self):
+        # na segunda, a letra "а" é do alfabeto cirílico
+        for dominio in ("xn--bnco-5qa.example", "b\u0430nco.example", "www.xn--bnco-5qa.example"):
+            with self.subTest(dominio):
+                self.assertIn("imitar", self.sinal(dominio) or "")
+
+    def test_procura_em_todos_os_links(self):
+        self.assertIn("192.0.2.7", self.sinal("banco.example", "192.0.2.7") or "")
+
+    def test_link_comum(self):
+        self.assertIsNone(self.sinal("banco.example"))
+
+    def test_sem_dominio_ou_sem_link(self):
+        self.assertIsNone(self.sinal(""))
         self.assertIsNone(self.sinal())
 
 

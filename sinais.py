@@ -42,6 +42,15 @@ def dominios_no_texto(texto: str) -> list[str]:
     return re.findall(r"(?<![\w.+-])(?:[\w-]+\.)+[a-z]{2,}(?![\w@+-]|\.\w)", texto, re.IGNORECASE)
 
 
+def e_ip(dominio: str) -> bool:
+    """Diz se o navegador trataria o domínio como um endereço IP."""
+    if ":" in dominio:  # IPv6
+        return True
+    # nenhum domínio termina em número; 3221225985 e 0xc0000207 também são IPs
+    ultima_parte = dominio.rpartition(".")[2]
+    return re.fullmatch(r"\d+|0x[0-9a-f]*", ultima_parte) is not None
+
+
 def sinal_reply_to(email) -> str | None:
     """Fraco: a resposta iria para um domínio diferente do domínio do remetente."""
     for endereco in email.reply_to:
@@ -96,5 +105,19 @@ def sinal_anexo_perigoso(email) -> str | None:
         # 3. Anexo HTML
         if anexo.tipo == "text/html":
             return "Há uma página HTML anexada"
+
+    return None
+
+
+def sinal_link_suspeito(email) -> str | None:
+    """Fraco: um link usa IP no lugar do domínio, ou letras que podem imitar outras."""
+    for link in email.links:
+        # 1. O domínio é um endereço IP
+        if e_ip(link.dominio):
+            return f"O link {link.url} usa um endereço IP no lugar do domínio"
+
+        # 2. O domínio contém prefixo Punycode ou caracteres não ASCII
+        if "xn--" in link.dominio or not link.dominio.isascii():
+            return f"O domínio {link.dominio} usa letras que podem imitar outras"
 
     return None
