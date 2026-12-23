@@ -15,7 +15,14 @@ from analisador import (
     ler_email,
     neutralizar,
 )
-from sinais import mesmo_dominio, sinal_dmarc, sinal_reply_to, sinal_spf_dkim
+from sinais import (
+    dominio_do_endereco,
+    dominios_diferentes,
+    mesmo_dominio,
+    sinal_dmarc,
+    sinal_reply_to,
+    sinal_spf_dkim,
+)
 
 EXEMPLOS = Path(__file__).parent / "exemplos"
 MX = "mx.destino.example"
@@ -60,6 +67,11 @@ class Autenticacao(unittest.TestCase):
         for valor in (f"{MX}; spf=fail (a (b) ; dmarc=pass)", f"{MX}; spf=fail (a; dmarc=pass"):
             with self.subTest(valor):
                 self.assertEqual(ler_autenticacao([valor], MX)["dmarc"], "ausente")
+
+    def test_milhares_de_parenteses_nao_travam(self):
+        inicio = time.perf_counter()
+        ler_autenticacao([f"{MX}; " + "(" * 20_000 + ")" * 20_000], MX)
+        self.assertLess(time.perf_counter() - inicio, 0.5)
 
     def test_uma_assinatura_dkim_valida_basta(self):
         valor = f"{MX}; dkim=fail header.d=a.example; dkim=pass header.d=b.example"
@@ -431,6 +443,20 @@ class SinalDmarc(unittest.TestCase):
 
     def test_resultado_nao_confirmado(self):
         self.assertIsNone(sinal_dmarc(Email()))
+
+
+class DominiosDiferentes(unittest.TestCase):
+    def test_compara_os_dois_dominios(self):
+        self.assertTrue(dominios_diferentes("banco.example", "mal.example"))
+        self.assertFalse(dominios_diferentes("mail.banco.example", "banco.example"))
+
+    def test_sem_um_dos_dominios_nao_afirma_nada(self):
+        self.assertFalse(dominios_diferentes("", "mal.example"))
+        self.assertFalse(dominios_diferentes("banco.example", ""))
+
+    def test_dominio_do_endereco(self):
+        self.assertEqual(dominio_do_endereco("ana@loja.example"), "loja.example")
+        self.assertEqual(dominio_do_endereco(""), "")
 
 
 if __name__ == "__main__":

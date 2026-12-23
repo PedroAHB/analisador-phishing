@@ -1,17 +1,22 @@
-"""Lê um e-mail suspeito (.eml) e monta um relatório, sem abrir links nem anexos."""
+"""Lê um e-mail suspeito (.eml) e monta um relatório, sem abrir links nem anexos.
 
-import email
+O arquivo segue a ordem do trabalho:
+1. autenticação: SPF, DKIM e DMARC;
+2. corpo: texto, links e anexos;
+3. ler_email, que junta tudo em um objeto Email;
+4. relatório, com o conteúdo do e-mail neutralizado.
+"""
+
 import hashlib
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from email import policy
+from email import message_from_bytes, policy
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
 Achados = list[tuple[str, str]]  # (nome do sinal, motivo)
 
-METODOS = ("spf", "dkim", "dmarc")
 CABECALHOS_DE_EMAIL = ("From", "Received", "Subject", "Date", "Message-ID")
 LIMITE_DO_TEXTO = 3000
 TAGS_INVISIVEIS = {"script", "style", "title"}
@@ -58,11 +63,17 @@ def _sem_aspas_nem_comentarios(valor: str) -> str:
     """Tira os trechos em que o remetente consegue escrever o que quiser."""
     valor = re.sub(r"\\.", "", valor)
     valor = re.sub(r'"[^"]*"', "", valor)
-    anterior = None
-    while valor != anterior:  # comentários podem estar um dentro do outro
-        anterior = valor
-        valor = re.sub(r"\([^()]*\)", " ", valor)
-    return valor.split("(")[0]
+    fora = []
+    abertos = 0  # quantos parênteses estão abertos: comentários podem estar um dentro do outro
+    for letra in valor:
+        if letra == "(":
+            abertos += 1
+            fora.append(" ")
+        elif letra == ")" and abertos:
+            abertos -= 1
+        elif not abertos:
+            fora.append(letra)
+    return "".join(fora)
 
 
 def ler_autenticacao(valores: list[str], servidor: str | None) -> dict[str, str] | None:
@@ -74,37 +85,48 @@ def ler_autenticacao(valores: list[str], servidor: str | None) -> dict[str, str]
     if not servidor:
         return None
     for valor in valores:
-        nome, *partes = _sem_aspas_nem_comentarios(valor).lower().split(";")
-        if nome.split()[:1] != [servidor.lower()]:
-            continue
-        resultados = dict.fromkeys(METODOS, "ausente")
-        for parte in partes:
-            achado = re.match(r"\s*(spf|dkim|dmarc)\s*=\s*(\w+)", parte)
-            if not achado:
-                continue
+        partes = _sem_aspas_nem_comentarios(valor).lower().split(";")
+        nome = partes[0].split()  # pode vir com um número de versão: "mx.exemplo.com 1"
+        if nome and nome[0] == servidor.lower():
+            return _ler_resultados(partes[1:])
+    return None
+
+
+def _ler_resultados(partes: list[str]) -> dict[str, str]:
+    """Transforma ["spf=pass ...", "dmarc=fail ..."] em {"spf": "pass", ...}."""
+    resultados = {"spf": "ausente", "dkim": "ausente", "dmarc": "ausente"}
+    for parte in partes:
+        achado = re.match(r"\s*(spf|dkim|dmarc)\s*=\s*(\w+)", parte)
+        if achado:
             metodo, resultado = achado.groups()
             # um e-mail pode ter várias assinaturas DKIM, e uma válida basta
             if resultados[metodo] == "ausente" or (metodo == "dkim" and resultado == "pass"):
                 resultados[metodo] = resultado
-        return resultados
-    return None
+    return resultados
 
 
 def _textos(mensagem, nome: str) -> list[str]:
+    """Devolve todos os cabeçalhos com esse nome, na ordem do arquivo."""
     return [str(valor).strip() for valor in mensagem.get_all(nome, [])]
+
+
+def _primeiro_texto(mensagem, nome: str) -> str:
+    textos = _textos(mensagem, nome)
+    return textos[0] if textos else ""
 
 
 def _enderecos(mensagem, nome: str) -> list[tuple[str, str]]:
     """Devolve (nome mostrado, endereço em minúsculas), só com endereços válidos."""
-    return [
-        (item.display_name, item.addr_spec.lower())
-        for cabecalho in mensagem.get_all(nome, [])
-        for item in cabecalho.addresses
-        if re.fullmatch(r"[^@\s<>]+@[^@\s<>]+", item.addr_spec)
-    ]
+    enderecos = []
+    for cabecalho in mensagem.get_all(nome, []):
+        for item in cabecalho.addresses:
+            if re.fullmatch(r"[^@\s<>]+@[^@\s<>]+", item.addr_spec):
+                enderecos.append((item.display_name, item.addr_spec.lower()))
+    return enderecos
 
 
 def _dominio(url: str) -> str:
+    """Devolve o domínio que o navegador abriria, ou vazio se a URL for inválida."""
     try:
         # o navegador trata a barra invertida como barra comum
         return (urlsplit(url.replace("\\", "/")).hostname or "").rstrip(".")
@@ -113,15 +135,19 @@ def _dominio(url: str) -> str:
 
 
 class _LeitorHTML(HTMLParser):
-    """Separa o texto visível e os links de um corpo em HTML."""
+    """Separa o texto visível e os links de um corpo em HTML.
+
+    O HTMLParser chama handle_starttag em cada <tag>, handle_endtag em cada </tag>
+    e handle_data em cada texto entre elas.
+    """
 
     def __init__(self):
         super().__init__()
         self.trechos: list[str] = []
         self.links: list[tuple[str, str]] = []  # (texto, destino)
-        self._destino: str | None = None
+        self._destino: str | None = None  # do link que está aberto
         self._texto_do_link: list[str] = []
-        self._invisivel = ""
+        self._invisivel = ""  # tag aberta cujo texto a vítima não vê
 
     def handle_starttag(self, tag, attrs):
         atributos = dict(attrs)
@@ -155,7 +181,8 @@ class _LeitorHTML(HTMLParser):
 
     def _fechar_link(self):
         if self._destino is not None:
-            self.links.append((" ".join("".join(self._texto_do_link).split()), self._destino))
+            texto = "".join(self._texto_do_link)
+            self.links.append((" ".join(texto.split()), self._destino))
         self._destino = None
         self._texto_do_link = []
 
@@ -170,6 +197,7 @@ def _partes(mensagem):
 
 
 def _decodificar(parte) -> str:
+    """Transforma os bytes de uma parte em texto, mesmo com codificação errada."""
     conteudo = parte.get_payload(decode=True) or b""
     try:
         return conteudo.decode(parte.get_content_charset() or "utf-8", "replace")
@@ -177,112 +205,131 @@ def _decodificar(parte) -> str:
         return conteudo.decode("utf-8", "replace")
 
 
+def _arrumar_linhas(texto: str) -> str:
+    """Tira espaços repetidos e linhas vazias."""
+    linhas = [" ".join(linha.split()) for linha in texto.splitlines()]
+    return "\n".join(linha for linha in linhas if linha)
+
+
+def _links_do_texto(texto: str) -> list[tuple[str, str]]:
+    """Acha as URLs escritas em texto simples, onde o texto mostrado é a própria URL."""
+    urls = re.findall(r"https?://[^\s<>\"']+", texto, re.IGNORECASE)
+    urls = [url.rstrip(".,;:!?)]}") for url in urls]
+    return [(url, url) for url in urls]
+
+
+def _montar_links(achados: list[tuple[str, str]]) -> list[Link]:
+    """Tira os repetidos e o que não abre página, e descobre o domínio de cada link."""
+    links = []
+    for texto, destino in dict.fromkeys(achados):  # tira repetidos e mantém a ordem
+        url = re.sub(r"[\t\r\n]", "", destino).strip()  # o navegador também ignora
+        if url and not re.match(r"#|(mailto|tel|cid):", url, re.IGNORECASE):
+            links.append(Link(texto, url, _dominio(url)))
+    return links
+
+
 def _ler_corpo(mensagem) -> tuple[str, list[Link], list[Anexo], list[str]]:
     """Devolve texto, links, anexos e avisos."""
-    simples, em_html, achados, anexos, avisos = [], [], [], [], []
+    textos_simples = []
+    textos_html = []
+    links_html = []
+    anexos = []
+    avisos = []
     for parte in _partes(mensagem):
         tipo = parte.get_content_type()
         nome = parte.get_filename() or ""
+        e_texto = tipo in ("text/plain", "text/html")
         if tipo == "message/rfc822":
             # sem hash: o Python remonta a mensagem e o resultado não bateria com o original
             anexos.append(Anexo(nome, tipo))
             avisos.append("Há um e-mail anexado, que não foi analisado")
-        elif nome or parte.get_content_disposition() == "attachment" or tipo not in ("text/plain", "text/html"):
+        elif nome or not e_texto or parte.get_content_disposition() == "attachment":
             conteudo = parte.get_payload(decode=True) or b""
             anexos.append(Anexo(nome, tipo, len(conteudo), hashlib.sha256(conteudo).hexdigest()))
         elif tipo == "text/html":
             leitor = _LeitorHTML()
             leitor.feed(_decodificar(parte))
             leitor.close()
-            em_html.append("".join(leitor.trechos))
-            achados += leitor.links
+            textos_html.append("".join(leitor.trechos))
+            links_html += leitor.links
         else:
-            simples.append(_decodificar(parte))
+            textos_simples.append(_decodificar(parte))
 
-    texto_simples, texto_html = (_arrumar_linhas("\n".join(textos)) for textos in (simples, em_html))
+    texto_simples = _arrumar_linhas("\n".join(textos_simples))
+    texto_html = _arrumar_linhas("\n".join(textos_html))
     if texto_simples and texto_html:
         avisos.append("Há também uma versão em texto simples")
-    destinos = {destino for _, destino in achados}
-    for url in re.findall(r"https?://[^\s<>\"']+", texto_simples, re.IGNORECASE):
-        url = url.rstrip(".,;:!?)]}")
-        if url not in destinos:
-            achados.append((url, url))
 
-    links = []
-    for texto, destino in dict.fromkeys(achados):
-        url = re.sub(r"[\t\r\n]", "", destino).strip()  # o navegador também ignora
-        if url and not re.match(r"#|(mailto|tel|cid):", url, re.IGNORECASE):
-            links.append(Link(texto, url, _dominio(url)))
-    return texto_html or texto_simples, links, anexos, avisos
-
-
-def _arrumar_linhas(texto: str) -> str:
-    linhas = (" ".join(linha.split()) for linha in texto.splitlines())
-    return "\n".join(linha for linha in linhas if linha)
+    # a versão simples costuma repetir os links da HTML, então só entram os novos
+    destinos_html = {destino for _, destino in links_html}
+    links_novos = [link for link in _links_do_texto(texto_simples) if link[1] not in destinos_html]
+    return texto_html or texto_simples, _montar_links(links_html + links_novos), anexos, avisos
 
 
 def ler_email(dados: bytes, servidor_confiavel: str | None = None) -> Email:
     """Lê os bytes de um .eml. Gera ValueError se não parecer um e-mail."""
-    mensagem = email.message_from_bytes(dados, policy=policy.default)
+    mensagem = message_from_bytes(dados, policy=policy.default)
     if not any(nome in mensagem for nome in CABECALHOS_DE_EMAIL):
         raise ValueError("o arquivo não parece ser um e-mail")
 
-    def primeiro(nome: str) -> str:
-        return next(iter(_textos(mensagem, nome)), "")
+    texto, links, anexos, avisos = _ler_corpo(mensagem)
 
     remetentes = _enderecos(mensagem, "From")
-    avisos = []
-    if not remetentes:
-        avisos.append("Remetente não identificado")
-    elif len(remetentes) > 1:
-        avisos.append("Mais de um remetente")
-    nome_remetente, remetente = remetentes[0] if remetentes else (primeiro("From"), "")
+    if remetentes:
+        nome_remetente, remetente = remetentes[0]
+    else:
+        nome_remetente, remetente = _primeiro_texto(mensagem, "From"), ""
+        avisos.insert(0, "Remetente não identificado")
+    if len(remetentes) > 1:
+        avisos.insert(0, "Mais de um remetente")
 
-    bruta = _textos(mensagem, "Authentication-Results")
-    autenticacao = ler_autenticacao(bruta, servidor_confiavel)
-    texto, links, anexos, avisos_do_corpo = _ler_corpo(mensagem)
+    destinatarios = [endereco for _, endereco in _enderecos(mensagem, "To")]
+    destinatarios += [valor.strip("<>").lower() for valor in _textos(mensagem, "Delivered-To")]
+
+    autenticacao_bruta = _textos(mensagem, "Authentication-Results")
+    autenticacao = ler_autenticacao(autenticacao_bruta, servidor_confiavel)
 
     return Email(
-        assunto=primeiro("Subject"),
-        data=primeiro("Date"),
-        message_id=primeiro("Message-ID"),
-        return_path=primeiro("Return-Path").strip("<>"),
+        assunto=_primeiro_texto(mensagem, "Subject"),
+        data=_primeiro_texto(mensagem, "Date"),
+        message_id=_primeiro_texto(mensagem, "Message-ID"),
+        return_path=_primeiro_texto(mensagem, "Return-Path").strip("<>"),
         nome_remetente=nome_remetente,
         remetente=remetente,
         reply_to=[endereco for _, endereco in _enderecos(mensagem, "Reply-To")],
-        destinatarios=[endereco for _, endereco in _enderecos(mensagem, "To")]
-        + [valor.strip("<>").lower() for valor in _textos(mensagem, "Delivered-To")],
+        destinatarios=destinatarios,
         autenticacao=autenticacao or {},
         autenticacao_confiavel=autenticacao is not None,
-        autenticacao_bruta=bruta,
+        autenticacao_bruta=autenticacao_bruta,
         caminho=_textos(mensagem, "Received"),
         texto=texto,
         links=links,
         anexos=anexos,
-        avisos=avisos + avisos_do_corpo,
+        avisos=avisos,
         sha256=hashlib.sha256(dados).hexdigest(),
     )
 
 
+def _desarmar_palavra(palavra: str) -> str:
+    if not re.search(r"://|@|www\.", palavra, re.IGNORECASE):
+        return palavra
+    palavra = re.sub("http", "hxxp", palavra, flags=re.IGNORECASE)
+    return re.sub(r"\.(?=\w)", "[.]", palavra)
+
+
 def desarmar(texto: str) -> str:
     """Troca http por hxxp e . por [.] em links e endereços, para ninguém clicar sem querer."""
-
-    def trocar(achado: re.Match) -> str:
-        trecho = achado[0]
-        if not re.search(r"://|@|www\.", trecho, re.IGNORECASE):
-            return trecho
-        trecho = re.sub("http", "hxxp", trecho, flags=re.IGNORECASE)
-        return re.sub(r"\.(?=\w)", "[.]", trecho)
-
-    return re.sub(r"\S+", trocar, texto)
+    return re.sub(r"\S+", lambda achado: _desarmar_palavra(achado[0]), texto)
 
 
 def _marcar_invisiveis(texto: str) -> str:
     """Mostra o código de caracteres de controle, como os que invertem o texto."""
-    return "".join(
-        f"[U+{ord(letra):04X}]" if unicodedata.category(letra) in ("Cc", "Cf", "Cs") and letra != "\n" else letra
-        for letra in texto
-    )
+    letras = []
+    for letra in texto:
+        if letra != "\n" and unicodedata.category(letra) in ("Cc", "Cf", "Cs"):
+            letra = f"[U+{ord(letra):04X}]"
+        letras.append(letra)
+    return "".join(letras)
 
 
 def neutralizar(texto: str) -> str:
@@ -296,63 +343,91 @@ def bloco(texto: str) -> str:
     return "```text\n" + _marcar_invisiveis(texto).replace("`", "'") + "\n```"
 
 
-def gerar_relatorio(email: Email, veredito: str, fortes: Achados, fracos: Achados) -> str:
-    """Monta o relatório. Tudo que vem do e-mail passa por neutralizar ou bloco."""
+def _codigo(texto: str) -> str:
+    return neutralizar(desarmar(texto))
 
-    def codigo(texto: str) -> str:
-        return neutralizar(desarmar(texto))
 
-    def lista(itens: list[str]) -> list[str]:
-        return [f"- {item}" for item in itens] or ["Nenhum."]
+def _lista(itens: list[str]) -> str:
+    return "\n".join(f"- {item}" for item in itens) or "Nenhum."
 
-    linhas = ["# Relatório de análise", "", f"**Veredito:** {veredito}", ""]
-    sinais = [("Forte", *sinal) for sinal in fortes] + [("Fraco", *sinal) for sinal in fracos]
-    linhas += [f"- **{peso}:** {nome}. {codigo(motivo)}" for peso, nome, motivo in sinais]
-    linhas += [""] if sinais else []
 
-    linhas += ["## Identificação", ""]
-    linhas += [f"**Atenção:** {aviso}\n" for aviso in email.avisos]
-    linhas += lista([
-        f"Assunto: {codigo(email.assunto)}",
-        f"Data: {codigo(email.data)}",
-        f"Nome do remetente: {codigo(email.nome_remetente)}",
-        f"From: {codigo(email.remetente)}",
-        f"Reply-To: {codigo(', '.join(email.reply_to))}",
-        f"Return-Path: {codigo(email.return_path)}",
-        f"Para: {codigo(', '.join(email.destinatarios))}",
-        f"Message-ID: {codigo(email.message_id)}",
-        f"SHA-256 do arquivo: {codigo(email.sha256)}",
+def _secao_sinais(fortes: Achados, fracos: Achados) -> str:
+    itens = [f"**Forte:** {nome}. {_codigo(motivo)}" for nome, motivo in fortes]
+    itens += [f"**Fraco:** {nome}. {_codigo(motivo)}" for nome, motivo in fracos]
+    return _lista(itens) if itens else ""
+
+
+def _secao_identificacao(email: Email) -> str:
+    avisos = "".join(f"**Atenção:** {aviso}\n\n" for aviso in email.avisos)
+    return avisos + _lista([
+        f"Assunto: {_codigo(email.assunto)}",
+        f"Data: {_codigo(email.data)}",
+        f"Nome do remetente: {_codigo(email.nome_remetente)}",
+        f"From: {_codigo(email.remetente)}",
+        f"Reply-To: {_codigo(', '.join(email.reply_to))}",
+        f"Return-Path: {_codigo(email.return_path)}",
+        f"Para: {_codigo(', '.join(email.destinatarios))}",
+        f"Message-ID: {_codigo(email.message_id)}",
+        f"SHA-256 do arquivo: {_codigo(email.sha256)}",
     ])
 
-    linhas += ["", "## Autenticação", ""]
+
+def _secao_autenticacao(email: Email) -> str:
     if email.autenticacao_confiavel:
-        linhas += lista([f"{metodo.upper()}: {codigo(email.autenticacao[metodo])}" for metodo in METODOS])
+        resultado = _lista([f"{metodo.upper()}: {_codigo(valor)}" for metodo, valor in email.autenticacao.items()])
     else:
-        linhas += ["Resultado **não confirmado**: nenhum cabeçalho veio do servidor confiável informado."]
-    linhas += ["", "Cabeçalhos originais, do mais novo ao mais antigo:", ""]
-    linhas += lista([codigo(valor) for valor in email.autenticacao_bruta])
+        resultado = "Resultado **não confirmado**: nenhum cabeçalho veio de um servidor confiável."
+    originais = _lista([_codigo(valor) for valor in email.autenticacao_bruta])
+    return f"{resultado}\n\nCabeçalhos originais, do mais novo ao mais antigo:\n\n{originais}"
 
-    linhas += ["", "## Caminho", ""]
-    linhas += ["Do mais novo ao mais antigo. Os mais antigos podem ter sido forjados.", ""]
-    linhas += lista([codigo(valor) for valor in email.caminho])
 
-    linhas += ["", "## Texto da mensagem", ""]
-    invisiveis = sum(unicodedata.category(letra) == "Cf" for letra in email.texto)
+def _secao_caminho(email: Email) -> str:
+    aviso = "Do mais novo ao mais antigo. Os mais antigos podem ter sido forjados."
+    return f"{aviso}\n\n{_lista([_codigo(valor) for valor in email.caminho])}"
+
+
+def _secao_texto(email: Email) -> str:
+    if not email.texto:
+        return "Nenhum."
     texto = "".join(letra for letra in email.texto if unicodedata.category(letra) != "Cf")
+    invisiveis = len(email.texto) - len(texto)
+    notas = ""
     if invisiveis:
-        linhas += [f"O texto tinha {invisiveis} caracteres invisíveis, retirados aqui.", ""]
+        notas += f"O texto tinha {invisiveis} caracteres invisíveis, retirados aqui.\n\n"
     if len(texto) > LIMITE_DO_TEXTO:
         texto = texto[:LIMITE_DO_TEXTO]
-        linhas += ["Texto cortado em 3.000 caracteres.", ""]
-    linhas += [bloco(desarmar(texto)) if texto else "Nenhum."]
+        notas += "Texto cortado em 3.000 caracteres.\n\n"
+    return notas + bloco(desarmar(texto))
 
-    linhas += ["", "## Links", ""]
-    linhas += lista([f"{codigo(link.texto)} → {codigo(link.url)}" for link in email.links])
 
-    linhas += ["", "## Anexos", ""]
-    linhas += lista([
-        f"{codigo(anexo.nome)}, tipo {codigo(anexo.tipo)}, "
-        + (f"{anexo.tamanho} bytes, SHA-256 {codigo(anexo.sha256)}" if anexo.sha256 else "hash não calculado")
-        for anexo in email.anexos
-    ])
-    return "\n".join(linhas) + "\n"
+def _secao_anexos(email: Email) -> str:
+    itens = []
+    for anexo in email.anexos:
+        detalhes = "hash não calculado"
+        if anexo.sha256:
+            detalhes = f"{anexo.tamanho} bytes, SHA-256 {_codigo(anexo.sha256)}"
+        itens.append(f"{_codigo(anexo.nome)}, tipo {_codigo(anexo.tipo)}, {detalhes}")
+    return _lista(itens)
+
+
+def gerar_relatorio(email: Email, veredito: str, fortes: Achados, fracos: Achados) -> str:
+    """Monta o relatório. Tudo que vem do e-mail passa por neutralizar ou bloco."""
+    links = [f"{_codigo(link.texto)} → {_codigo(link.url)}" for link in email.links]
+    secoes = [
+        "# Relatório de análise",
+        f"**Veredito:** {veredito}",
+        _secao_sinais(fortes, fracos),
+        "## Identificação",
+        _secao_identificacao(email),
+        "## Autenticação",
+        _secao_autenticacao(email),
+        "## Caminho",
+        _secao_caminho(email),
+        "## Texto da mensagem",
+        _secao_texto(email),
+        "## Links",
+        _lista(links),
+        "## Anexos",
+        _secao_anexos(email),
+    ]
+    return "\n\n".join(secao for secao in secoes if secao) + "\n"
