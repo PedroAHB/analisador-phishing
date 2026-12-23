@@ -15,7 +15,12 @@ from analisador import (
     ler_email,
     neutralizar,
 )
+import sinais
 from sinais import (
+    PROVAVEL,
+    SEM_SINAIS,
+    SUSPEITO,
+    avaliar,
     dominio_mostrado,
     dominio_do_endereco,
     dominios_diferentes,
@@ -659,6 +664,61 @@ class SinalLinkDisfarcado(unittest.TestCase):
 
     def test_sem_link(self):
         self.assertIsNone(self.sinal())
+
+
+class Avaliar(unittest.TestCase):
+    FORTES = {"nome_remetente": "banco.example", "anexos": [Anexo("nota.exe", "application/octet-stream")]}
+    FRACOS = {
+        "reply_to": ["b@outro.example"],
+        "destinatarios": ["ana@destino.example"],
+        "links": [
+            Link("Ver", "http://192.0.2.7/", "192.0.2.7"),
+            Link("Ver", "http://x.example/#ana@destino.example", "x.example"),
+        ],
+    }
+
+    def conferir(self, campos, veredito, fortes, fracos):
+        resultado = avaliar(Email(remetente="x@mal.example", **campos))
+        self.assertEqual((resultado[0], len(resultado[1]), len(resultado[2])), (veredito, fortes, fracos))
+
+    def test_dois_fortes(self):
+        self.conferir(self.FORTES, PROVAVEL, 2, 0)
+
+    def test_um_forte(self):
+        self.conferir({"nome_remetente": "banco.example"}, SUSPEITO, 1, 0)
+
+    def test_um_forte_e_tres_fracos(self):
+        self.conferir({"nome_remetente": "banco.example", **self.FRACOS}, SUSPEITO, 1, 3)
+
+    def test_so_fracos(self):
+        self.conferir({"reply_to": ["b@outro.example"]}, SUSPEITO, 0, 1)
+        self.conferir(self.FRACOS, SUSPEITO, 0, 3)
+
+    def test_nenhum_sinal(self):
+        self.conferir({}, SEM_SINAIS, 0, 0)
+
+    def test_devolve_nome_e_motivo(self):
+        _, fortes, _ = avaliar(Email(nome_remetente="banco.example", remetente="x@mal.example"))
+        nome, motivo = fortes[0]
+        self.assertEqual(nome, "Nome de remetente enganoso")
+        self.assertIn("banco.example", motivo)
+
+    def test_nenhum_sinal_ficou_de_fora(self):
+        usados = [*sinais.SINAIS_FORTES.values(), *sinais.SINAIS_FRACOS.values()]
+        existentes = [valor for nome, valor in vars(sinais).items() if nome.startswith("sinal_")]
+        self.assertCountEqual(usados, existentes)
+
+    def test_exemplos(self):
+        esperados = {
+            "legitimo.eml": SEM_SINAIS,
+            "falso-banco.eml": PROVAVEL,
+            "falsa-cobranca.eml": SUSPEITO,
+            "autenticacao-forjada.eml": SEM_SINAIS,
+            "newsletter.eml": SUSPEITO,
+        }
+        for nome, veredito in esperados.items():
+            with self.subTest(nome):
+                self.assertEqual(avaliar(ler_email(exemplo(nome), MX))[0], veredito)
 
 
 if __name__ == "__main__":

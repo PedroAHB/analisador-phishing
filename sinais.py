@@ -6,6 +6,10 @@ Cada sinal recebe o e-mail já lido e devolve uma frase com o motivo, ou None se
 import re
 from urllib.parse import unquote
 
+PROVAVEL = "Provável phishing"
+SUSPEITO = "Suspeito"
+SEM_SINAIS = "Sem sinais encontrados"  # nunca "seguro": o golpe pode não ter disparado nenhum sinal
+
 EXTENSOES_PERIGOSAS = (
     ".exe", ".scr", ".com", ".pif", ".msi", ".bat", ".cmd",  # programas
     ".js", ".jse", ".vbs", ".vbe", ".wsf", ".hta", ".ps1",  # scripts
@@ -167,3 +171,42 @@ def sinal_link_disfarcado(email) -> str | None:
             )
 
     return None
+
+
+SINAIS_FORTES = {
+    "DMARC falhou": sinal_dmarc,
+    "Link disfarçado": sinal_link_disfarcado,
+    "Anexo perigoso": sinal_anexo_perigoso,
+    "Nome de remetente enganoso": sinal_nome_remetente,
+}
+SINAIS_FRACOS = {
+    "Reply-To em outro domínio": sinal_reply_to,
+    "SPF ou DKIM falhou": sinal_spf_dkim,
+    "Link suspeito": sinal_link_suspeito,
+    "E-mail da vítima no link": sinal_vitima_no_link,
+}
+
+
+def disparados(sinais: dict, email) -> list[tuple[str, str]]:
+    """Testa cada sinal no e-mail e devolve (nome, motivo) dos que dispararam."""
+    encontrados = []
+    for nome, sinal in sinais.items():
+        motivo = sinal(email)
+        if motivo:
+            encontrados.append((nome, motivo))
+    return encontrados
+
+
+def avaliar(email) -> tuple[str, list[tuple[str, str]], list[tuple[str, str]]]:
+    """Devolve o veredito, os sinais fortes e os sinais fracos."""
+    fortes = disparados(SINAIS_FORTES, email)
+    fracos = disparados(SINAIS_FRACOS, email)
+
+    if len(fortes) >= 2:
+        veredito = PROVAVEL
+    elif fortes or fracos:
+        veredito = SUSPEITO
+    else:
+        veredito = SEM_SINAIS
+
+    return veredito, fortes, fracos
