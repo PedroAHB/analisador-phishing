@@ -88,6 +88,16 @@ class Autenticacao(unittest.TestCase):
             with self.subTest(valor):
                 self.assertEqual(ler_autenticacao([valor], MX)["dmarc"], "ausente")
 
+    def test_aspas_e_parenteses_do_atacante_nao_escondem_a_falha(self):
+        for resultado in (
+            'spf=pass (helo "x) smtp.helo=x; dmarc=fail (p="none)',  # aspas soltas em dois comentários
+            'spf=pass (domain of "a(b"@mal.example); dmarc=fail',
+            'spf=pass smtp.mailfrom="a;(b"@mal.example; dmarc=fail',
+            'spf=pass smtp.helo=x"; dmarc=fail',
+        ):
+            with self.subTest(resultado):
+                self.assertEqual(ler_autenticacao([f"{MX}; {resultado}"], MX)["dmarc"], "fail")
+
     def test_milhares_de_parenteses_nao_travam(self):
         inicio = time.perf_counter()
         ler_autenticacao([f"{MX}; " + "(" * 20_000 + ")" * 20_000], MX)
@@ -191,7 +201,9 @@ class Texto(unittest.TestCase):
             tipo="alternative",
         ))
         self.assertEqual(email.texto, "versao html")
-        self.assertEqual(email.avisos, ["Há também uma versão em texto simples"])
+        self.assertEqual(email.avisos, [
+            "Há também uma versão em texto simples, que não aparece neste relatório e pode ser diferente",
+        ])
 
     def test_so_texto_simples(self):
         email = ler_email(exemplo("falsa-cobranca.eml"))
@@ -224,6 +236,21 @@ class Links(unittest.TestCase):
         email = ler_email(b"From: a@x.example\n\nVeja https://x.example/a.")
         self.assertEqual(email.links, [Link("https://x.example/a", "https://x.example/a", "x.example")])
 
+    def test_url_escrita_no_html_fora_de_um_link(self):
+        self.assertEqual(
+            self.links('<p>Acesse https://x.example/a</p><p>ou <a href="https://y.example/">https://z.example</a></p>'),
+            [
+                Link("https://x.example/a", "https://x.example/a", "x.example"),
+                Link("https://z.example", "https://y.example/", "y.example"),
+            ],
+        )
+
+    def test_quebra_de_linha_separa_as_palavras_do_link(self):
+        for corpo in ("loja.example<br>Compre", "<div>loja.example</div><div>Compre</div>"):
+            with self.subTest(corpo):
+                [link] = self.links(f'<a href="https://loja.example/">{corpo}</a>')
+                self.assertEqual(link.texto, "loja.example Compre")
+
     def test_texto_simples_so_acrescenta_link_novo(self):
         email = ler_email(com_partes(
             "Content-Type: text/plain\n\nhttps://x.example/a https://y.example/b",
@@ -242,6 +269,9 @@ class Links(unittest.TestCase):
             "https:\\\\mal.example\\a": "mal.example",
             " ht\ntps://mal.example/ ": "mal.example",
             "//mal.example/a": "mal.example",
+            "https:/mal.example/a": "mal.example",
+            "HTTPS:mal.example/a": "mal.example",
+            "https:///mal.example/a": "mal.example",
         }
         for url, dominio in casos.items():
             with self.subTest(url):
@@ -294,6 +324,10 @@ class Anexos(unittest.TestCase):
         self.assertEqual([(a.nome, a.tipo, a.sha256) for a in email.anexos], [("o.eml", "message/rfc822", "")])
         self.assertEqual(email.avisos, ["Há um e-mail anexado, que não foi analisado"])
 
+    def test_aviso_de_entrega_nao_ganha_hash_de_arquivo_vazio(self):
+        email = ler_email(com_partes("Content-Type: message/delivery-status\n\nReporting-MTA: dns; x.example\n"))
+        self.assertEqual(email.anexos, [Anexo("", "message/delivery-status")])
+
 
 class Neutralizacao(unittest.TestCase):
     def test_desarma_links_e_enderecos(self):
@@ -302,6 +336,8 @@ class Neutralizacao(unittest.TestCase):
             "HTtpS://mal.example": "hxxpS://mal[.]example",
             "a@mal.example": "a@mal[.]example",
             "www.mal.example": "www[.]mal[.]example",
+            "https:/mal.example": "hxxps:/mal[.]example",
+            "https:\\\\mal.example": "hxxps:\\\\mal[.]example",
             "Veja https://mal.example.": "Veja hxxps://mal[.]example.",
             "R$ 1.500,00": "R$ 1.500,00",
         }
@@ -491,6 +527,7 @@ class DominiosNoTexto(unittest.TestCase):
             "joao.silva@mail.loja.com.br": ["mail.loja.com.br"],
             "joao.silva+x@loja.example": ["loja.example"],
             "a.example e b.example": ["a.example", "b.example"],
+            "ban\u00adco\u200b.example": ["banco.example"],  # com caracteres invisíveis
         }
         for texto, dominios in casos.items():
             with self.subTest(texto):
@@ -631,12 +668,13 @@ class DominioMostrado(unittest.TestCase):
             "banco.example/conta",
             "Acesse https://banco.example agora",
             "https://banco.example/?e=ana@destino.example",
+            "https://ban\u200bco.example",
         ):
             with self.subTest(texto):
                 self.assertEqual(dominio_mostrado(texto), "banco.example")
 
     def test_texto_que_nao_mostra_um_dominio(self):
-        for texto in ("Clique aqui", "boleto.pdf", "fotos.zip", "ana@destino.example", "Central banco.example", ""):
+        for texto in ("Clique aqui", "boleto.pdf", "boleto.pdf\u200b", "fotos.zip", "ana@destino.example", "Central banco.example", ""):
             with self.subTest(texto):
                 self.assertEqual(dominio_mostrado(texto), "")
 
@@ -793,7 +831,12 @@ class LinhaDeComando(unittest.TestCase):
         }
         profundo = self.pasta / "profundo.eml"
         profundo.write_bytes(aninhado)
-        casos["partes demais"] = profundo
+        casos["profundo.eml tem partes ou cabeçalhos malformados"] = profundo
+        # cabeçalhos curtos que geram IndexError na biblioteca do Python
+        for nome, cabecalho in (("tipo.eml", b"Content-Type: text/html; a*"), ("resposta.eml", b"Reply-To: (x):")):
+            malformado = self.pasta / nome
+            malformado.write_bytes(b"From: a@x.example\n" + cabecalho + b"\n\noi")
+            casos[f"{nome} tem partes ou cabeçalhos malformados"] = malformado
         saida = self.pasta / "relatorio.md"
         for mensagem, entrada in casos.items():
             with self.subTest(mensagem):

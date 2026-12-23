@@ -19,7 +19,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from sinais import PROVAVEL, SEM_SINAIS, SUSPEITO, avaliar
+from sinais import PROVAVEL, SEM_SINAIS, SUSPEITO, avaliar, sem_invisiveis
 
 Achados = list[tuple[str, str]]  # (nome do sinal, motivo)
 
@@ -62,7 +62,7 @@ class Anexo:
     nome: str
     tipo: str
     tamanho: int = 0
-    sha256: str = ""  # vazio em e-mail anexado
+    sha256: str = ""  # vazio em e-mail ou aviso de entrega anexado
 
 
 @dataclass
@@ -89,11 +89,18 @@ class Email:
 def _sem_aspas_nem_comentarios(valor: str) -> str:
     """Tira os trechos em que o remetente consegue escrever o que quiser."""
     valor = re.sub(r"\\.", "", valor)
-    valor = re.sub(r'"[^"]*"', "", valor)
+    valor = re.sub(r'"[^";]*"', "", valor)  # aspas que abrem e fecham no mesmo resultado
+    ultima_aspa = valor.rfind('"')
     fora = []
     abertos = 0  # quantos parênteses estão abertos: comentários podem estar um dentro do outro
-    for letra in valor:
-        if letra == "(":
+    entre_aspas = False
+    for posicao, letra in enumerate(valor):
+        # dentro de um comentário, a aspa é uma letra comum; sem outra depois, ela não abre nada
+        if letra == '"' and not abertos and (entre_aspas or posicao < ultima_aspa):
+            entre_aspas = not entre_aspas
+        elif entre_aspas:
+            continue
+        elif letra == "(":
             abertos += 1
             fora.append(" ")
         elif letra == ")" and abertos:
@@ -154,9 +161,10 @@ def _enderecos(mensagem, nome: str) -> list[tuple[str, str]]:
 
 def _dominio(url: str) -> str:
     """Devolve o domínio que o navegador abriria, ou vazio se a URL for inválida."""
+    # o navegador aceita barra invertida e qualquer número de barras depois de https:
+    url = re.sub(r"^(https?):/*", r"\1://", url.replace("\\", "/"), flags=re.IGNORECASE)
     try:
-        # o navegador trata a barra invertida como barra comum
-        return (urlsplit(url.replace("\\", "/")).hostname or "").rstrip(".")
+        return (urlsplit(url).hostname or "").rstrip(".")
     except ValueError:
         return ""
 
@@ -173,7 +181,7 @@ class _LeitorHTML(HTMLParser):
         self.trechos: list[str] = []
         self.links: list[tuple[str, str]] = []  # (texto, destino)
         self._destino: str | None = None  # do link que está aberto
-        self._texto_do_link: list[str] = []
+        self._trecho: list[str] = []  # texto do link aberto ou, fora de um link, desde o último
         self._invisivel = ""  # tag aberta cujo texto a vítima não vê
 
     def handle_starttag(self, tag, attrs):
@@ -181,9 +189,9 @@ class _LeitorHTML(HTMLParser):
         if tag in TAGS_INVISIVEIS:
             self._invisivel = tag
         elif tag in TAGS_DE_BLOCO:
-            self.trechos.append("\n")
+            self._quebrar_linha()
         elif tag == "a":
-            self._fechar_link()
+            self._fechar_trecho()
             self._destino = atributos.get("href")
         elif tag == "form":
             self.links.append(("(formulário)", atributos.get("action") or ""))
@@ -192,26 +200,33 @@ class _LeitorHTML(HTMLParser):
         if tag == self._invisivel:
             self._invisivel = ""
         elif tag in TAGS_DE_BLOCO:
-            self.trechos.append("\n")
+            self._quebrar_linha()
         elif tag == "a":
-            self._fechar_link()
+            self._fechar_trecho()
 
     def handle_data(self, data):
         if self._invisivel:
             return
         self.trechos.append(re.sub(r"\s+", " ", data))
-        self._texto_do_link.append(data)
+        self._trecho.append(data)
 
     def close(self):
         super().close()
-        self._fechar_link()
+        self._fechar_trecho()
 
-    def _fechar_link(self):
+    def _quebrar_linha(self):
+        self.trechos.append("\n")
+        self._trecho.append("\n")
+
+    def _fechar_trecho(self):
+        texto = "".join(self._trecho)
         if self._destino is not None:
-            texto = "".join(self._texto_do_link)
             self.links.append((" ".join(texto.split()), self._destino))
+        else:
+            # muitos programas de e-mail deixam clicável uma URL escrita fora de um link
+            self.links += _links_do_texto(texto)
         self._destino = None
-        self._texto_do_link = []
+        self._trecho = []
 
 
 def _partes(mensagem):
@@ -270,6 +285,8 @@ def _ler_corpo(mensagem) -> tuple[str, list[Link], list[Anexo], list[str]]:
             # sem hash: o Python remonta a mensagem e o resultado não bateria com o original
             anexos.append(Anexo(nome, tipo))
             avisos.append("Há um e-mail anexado, que não foi analisado")
+        elif parte.is_multipart():  # aviso de entrega: o Python também remonta
+            anexos.append(Anexo(nome, tipo))
         elif nome or not e_texto or parte.get_content_disposition() == "attachment":
             conteudo = parte.get_payload(decode=True) or b""
             anexos.append(Anexo(nome, tipo, len(conteudo), hashlib.sha256(conteudo).hexdigest()))
@@ -285,7 +302,7 @@ def _ler_corpo(mensagem) -> tuple[str, list[Link], list[Anexo], list[str]]:
     texto_simples = _arrumar_linhas("\n".join(textos_simples))
     texto_html = _arrumar_linhas("\n".join(textos_html))
     if texto_simples and texto_html:
-        avisos.append("Há também uma versão em texto simples")
+        avisos.append("Há também uma versão em texto simples, que não aparece neste relatório e pode ser diferente")
 
     # a versão simples costuma repetir os links da HTML, então só entram os novos
     destinos_html = {destino for _, destino in links_html}
@@ -338,7 +355,7 @@ def ler_email(dados: bytes, servidor_confiavel: str | None = None) -> Email:
 
 
 def _desarmar_palavra(palavra: str) -> str:
-    if not re.search(r"://|@|www\.", palavra, re.IGNORECASE):
+    if not re.search(r"https?:|://|@|www\.", palavra, re.IGNORECASE):
         return palavra
     palavra = re.sub("http", "hxxp", palavra, flags=re.IGNORECASE)
     return re.sub(r"\.(?=\w)", "[.]", palavra)
@@ -416,7 +433,7 @@ def _secao_caminho(email: Email) -> str:
 def _secao_texto(email: Email) -> str:
     if not email.texto:
         return "Nenhum."
-    texto = "".join(letra for letra in email.texto if unicodedata.category(letra) != "Cf")
+    texto = sem_invisiveis(email.texto)
     invisiveis = len(email.texto) - len(texto)
     notas = ""
     if invisiveis:
@@ -486,8 +503,8 @@ def main(argv: list[str] | None = None) -> int:
         email = ler_email(dados, opcoes.servidor_confiavel)
     except ValueError as erro:
         return _erro(str(erro))
-    except RecursionError:
-        return _erro("o e-mail tem partes demais, uma dentro da outra, e não pode ser analisado")
+    except (IndexError, RecursionError):  # a biblioteca do Python falha com alguns e-mails malformados
+        return _erro(f"{opcoes.arquivo} tem partes ou cabeçalhos malformados e não pode ser analisado")
 
     veredito, fortes, fracos = avaliar(email)
     relatorio = gerar_relatorio(email, veredito, fortes, fracos)

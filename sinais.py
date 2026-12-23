@@ -4,6 +4,7 @@ Cada sinal recebe o e-mail já lido e devolve uma frase com o motivo, ou None se
 """
 
 import re
+import unicodedata
 from urllib.parse import unquote
 
 PROVAVEL = "Provável phishing"
@@ -41,15 +42,21 @@ def dominios_diferentes(a: str, b: str) -> bool:
     return not mesmo_dominio(a, b)
 
 
+def sem_invisiveis(texto: str) -> str:
+    """Tira caracteres que a vítima não vê, usados para esconder uma palavra do programa."""
+    return "".join(letra for letra in texto if unicodedata.category(letra) != "Cf")
+
+
 def dominios_no_texto(texto: str) -> list[str]:
     """Encontra domínios escritos no texto, inclusive o que vem depois do @."""
+    texto = sem_invisiveis(texto)
     # o que vem antes do @, como joao.silva, não é domínio
     return re.findall(r"(?<![\w.+-])(?:[\w-]+\.)+[a-z]{2,}(?![\w@+-]|\.\w)", texto, re.IGNORECASE)
 
 
 def dominio_mostrado(texto: str) -> str:
     """Devolve o domínio que a vítima lê no texto do link, ou vazio se não houver um."""
-    palavras = texto.lower().split()
+    palavras = sem_invisiveis(texto).lower().split()
     enderecos = [palavra for palavra in palavras if "://" in palavra or palavra.startswith("www.")]
     if not enderecos and len(palavras) == 1:
         palavra = palavras[0]
