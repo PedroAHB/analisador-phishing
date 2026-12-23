@@ -3,6 +3,8 @@
 Cada sinal recebe o e-mail já lido e devolve uma frase com o motivo, ou None se não disparar.
 """
 
+import re
+
 
 def dominio_do_endereco(endereco: str) -> str:
     """Devolve o que vem depois do @: ana@loja.example vira loja.example."""
@@ -23,6 +25,12 @@ def dominios_diferentes(a: str, b: str) -> bool:
     if not a or not b:
         return False
     return not mesmo_dominio(a, b)
+
+
+def dominios_no_texto(texto: str) -> list[str]:
+    """Encontra domínios escritos no texto, inclusive o que vem depois do @."""
+    # o que vem antes do @, como joao.silva, não é domínio
+    return re.findall(r"(?<![\w.+-])(?:[\w-]+\.)+[a-z]{2,}(?![\w@+-]|\.\w)", texto, re.IGNORECASE)
 
 
 def sinal_reply_to(email) -> str | None:
@@ -50,4 +58,13 @@ def sinal_dmarc(email) -> str | None:
         return None
     if email.autenticacao["dmarc"] == "fail":
         return "DMARC falhou: a mensagem não passou na validação de autenticação e alinhamento do domínio"
+    return None
+
+
+def sinal_nome_remetente(email) -> str | None:
+    """Forte: o nome do remetente mostra um domínio que não é o dele."""
+    dominio_real = dominio_do_endereco(email.remetente)
+    for dominio in dominios_no_texto(email.nome_remetente):
+        if dominios_diferentes(dominio, dominio_real):
+            return f"Nome do remetente menciona o domínio {dominio}, mas o endereço real pertence a {dominio_real}"
     return None

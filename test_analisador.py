@@ -18,8 +18,10 @@ from analisador import (
 from sinais import (
     dominio_do_endereco,
     dominios_diferentes,
+    dominios_no_texto,
     mesmo_dominio,
     sinal_dmarc,
+    sinal_nome_remetente,
     sinal_reply_to,
     sinal_spf_dkim,
 )
@@ -457,6 +459,53 @@ class DominiosDiferentes(unittest.TestCase):
     def test_dominio_do_endereco(self):
         self.assertEqual(dominio_do_endereco("ana@loja.example"), "loja.example")
         self.assertEqual(dominio_do_endereco(""), "")
+
+
+class DominiosNoTexto(unittest.TestCase):
+    def test_encontra_dominios(self):
+        casos = {
+            "suporte@banco.example": ["banco.example"],
+            "Acesse banco.example.": ["banco.example"],
+            "joao.silva@mail.loja.com.br": ["mail.loja.com.br"],
+            "joao.silva+x@loja.example": ["loja.example"],
+            "a.example e b.example": ["a.example", "b.example"],
+        }
+        for texto, dominios in casos.items():
+            with self.subTest(texto):
+                self.assertEqual(dominios_no_texto(texto), dominios)
+
+    def test_texto_sem_dominio(self):
+        for texto in ("Banco Exemplo", "Dr. Silva", "Loja S.A.", "versão 2.0", ""):
+            with self.subTest(texto):
+                self.assertEqual(dominios_no_texto(texto), [])
+
+    def test_texto_enorme_nao_trava(self):
+        inicio = time.perf_counter()
+        for texto in ("a" * 50_000, "a." * 25_000, "a.b" * 20_000 + "@"):
+            dominios_no_texto(texto)
+        self.assertLess(time.perf_counter() - inicio, 0.5)
+
+
+class SinalNomeRemetente(unittest.TestCase):
+    def sinal(self, nome, remetente="x@mal.example"):
+        return sinal_nome_remetente(Email(nome_remetente=nome, remetente=remetente))
+
+    def test_nome_com_endereco_de_outro_dominio(self):
+        self.assertIn("banco.example", self.sinal("suporte@banco.example") or "")
+
+    def test_nome_com_dominio_de_outro(self):
+        self.assertIn("banco.example", self.sinal("banco.example") or "")
+
+    def test_nome_comum(self):
+        self.assertIsNone(self.sinal("Banco Exemplo"))
+        self.assertIsNone(self.sinal("Dr. Silva"))
+
+    def test_nome_com_o_proprio_endereco_ou_dominio(self):
+        self.assertIsNone(self.sinal("x@mal.example"))
+        self.assertIsNone(self.sinal("mal.example", remetente="x@mail.mal.example"))
+
+    def test_remetente_nao_identificado(self):
+        self.assertIsNone(self.sinal("banco.example", remetente=""))
 
 
 if __name__ == "__main__":
