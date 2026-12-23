@@ -15,6 +15,7 @@ from analisador import (
     ler_email,
     neutralizar,
 )
+from sinais import mesmo_dominio
 
 EXEMPLOS = Path(__file__).parent / "exemplos"
 MX = "mx.destino.example"
@@ -344,6 +345,30 @@ class Relatorio(unittest.TestCase):
         relatorio = gerar_relatorio(email, "Suspeito", [], [])
         self.assertIn("**Atenção:** Mais de um remetente", relatorio)
         self.assertIn("hash não calculado", relatorio)
+
+
+class MesmoDominio(unittest.TestCase):
+    def test_iguais(self):
+        self.assertTrue(mesmo_dominio("loja.com", "loja.com"))
+
+    def test_maiusculas_nao_importam(self):
+        self.assertTrue(mesmo_dominio("LOJA.com", "loja.com"))
+
+    def test_subdominio_nos_dois_sentidos(self):
+        self.assertTrue(mesmo_dominio("mail.loja.com", "loja.com"))
+        self.assertTrue(mesmo_dominio("loja.com", "mail.loja.com"))
+
+    def test_nome_parecido_nao_e_subdominio(self):
+        self.assertFalse(mesmo_dominio("falsaloja.com", "loja.com"))
+        self.assertFalse(mesmo_dominio("loja.com.mal.example", "loja.com"))
+
+    def test_subdominios_irmaos_contam_como_diferentes(self):
+        self.assertFalse(mesmo_dominio("a.loja.com", "b.loja.com"))
+
+    def test_vazio_nao_e_igual_a_nada(self):
+        self.assertFalse(mesmo_dominio("", "loja.com"))
+        self.assertFalse(mesmo_dominio("loja.com", ""))
+        self.assertFalse(mesmo_dominio("", ""))
 
 
 if __name__ == "__main__":
