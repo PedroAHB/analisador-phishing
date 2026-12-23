@@ -1,0 +1,17 @@
+Return-Path: <suporte@licencas-exemplo.example>
+Received: from envio.licencas-exemplo.example (envio.licencas-exemplo.example [192.0.2.81]) by mx.destino.example with ESMTP id e5; Thu, 17 Dec 2026 13:05:09 +0000
+Authentication-Results: mx.destino.example; spf=pass smtp.mailfrom=suporte@licencas-exemplo.example; dkim=pass header.d=licencas-exemplo.example; dmarc=pass header.from=licencas-exemplo.example
+From: "Suporte" <suporte@licencas-exemplo.example>
+To: ana@destino.example
+Subject: Ação necessária: ative a sua nova licença
+Date: Thu, 17 Dec 2026 13:05:00 +0000
+Message-ID: <9e20@envio.licencas-exemplo.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+<html><body>
+<p>Olá, Ana. A sua conta foi escolhida para receber, sem custo, a versão avançada do Editor Exemplo.</p>
+<p>O convite vence em 24 horas. Para não perder a licença, entre com a sua conta de trabalho.</p>
+<p><a href="http://servidor-27.nuvem.example/ativar">Ativar licença</a></p>
+</body></html>

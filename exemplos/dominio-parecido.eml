@@ -1,0 +1,18 @@
+Return-Path: <aviso@banco-seguranca.example>
+Received: from envio.banco-seguranca.example (envio.banco-seguranca.example [192.0.2.80]) by mx.destino.example with ESMTP id d4; Wed, 16 Dec 2026 08:40:11 +0000
+Authentication-Results: mx.destino.example; spf=pass smtp.mailfrom=aviso@banco-seguranca.example; dkim=pass header.d=banco-seguranca.example; dmarc=pass header.from=banco-seguranca.example
+From: "Banco Exemplo" <aviso@banco-seguranca.example>
+To: ana@destino.example
+Subject: Novo acesso detectado na sua conta
+Date: Wed, 16 Dec 2026 08:40:00 +0000
+Message-ID: <51c8@envio.banco-seguranca.example>
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+<html><body>
+<p>Olá, Ana. A sua conta foi acessada em um computador novo.</p>
+<p>Se foi você, ignore este aviso. Se não foi, proteja a conta agora.</p>
+<p><a href="https://banco-seguranca.example/verificar">Ver atividade</a></p>
+<p>Você também pode consultar os acessos em <a href="https://www.banco.example/acessos">https://www.banco.example/acessos</a></p>
+</body></html>

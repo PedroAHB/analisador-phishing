@@ -722,6 +722,9 @@ class Avaliar(unittest.TestCase):
             "falsa-cobranca.eml": SUSPEITO,
             "autenticacao-forjada.eml": SEM_SINAIS,
             "newsletter.eml": SUSPEITO,
+            # golpes que passam na autenticação e que o programa não reconhece: limitação conhecida
+            "dominio-parecido.eml": SEM_SINAIS,
+            "falsa-licenca.eml": SEM_SINAIS,
         }
         for nome, veredito in esperados.items():
             with self.subTest(nome):
@@ -753,6 +756,9 @@ class LinhaDeComando(unittest.TestCase):
             "falsa-cobranca.eml": (SUSPEITO, 1, 1),
             "autenticacao-forjada.eml": (SEM_SINAIS, 0, 0),
             "newsletter.eml": (SUSPEITO, 1, 1),
+            # golpes que passam na autenticação e que o programa não reconhece: limitação conhecida
+            "dominio-parecido.eml": (SEM_SINAIS, 0, 0),
+            "falsa-licenca.eml": (SEM_SINAIS, 0, 0),
         }
         for nome, (veredito, fortes, fracos) in esperados.items():
             with self.subTest(nome):
