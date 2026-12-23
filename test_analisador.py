@@ -16,6 +16,7 @@ from analisador import (
     neutralizar,
 )
 from sinais import (
+    dominio_mostrado,
     dominio_do_endereco,
     dominios_diferentes,
     dominios_no_texto,
@@ -23,6 +24,7 @@ from sinais import (
     mesmo_dominio,
     sinal_anexo_perigoso,
     sinal_dmarc,
+    sinal_link_disfarcado,
     sinal_link_suspeito,
     sinal_nome_remetente,
     sinal_reply_to,
@@ -604,6 +606,58 @@ class SinalVitimaNoLink(unittest.TestCase):
 
     def test_sem_destinatario_ou_sem_link(self):
         self.assertIsNone(self.sinal("https://mal.example/", destinatarios=[]))
+        self.assertIsNone(self.sinal())
+
+
+class DominioMostrado(unittest.TestCase):
+    def test_texto_que_mostra_um_dominio(self):
+        for texto in (
+            "https://banco.example",
+            "HTTPS://Banco.example/conta?id=1",
+            "www.banco.example",
+            "banco.example",
+            "banco.example/conta",
+            "Acesse https://banco.example agora",
+            "https://banco.example/?e=ana@destino.example",
+        ):
+            with self.subTest(texto):
+                self.assertEqual(dominio_mostrado(texto), "banco.example")
+
+    def test_texto_que_nao_mostra_um_dominio(self):
+        for texto in ("Clique aqui", "boleto.pdf", "fotos.zip", "ana@destino.example", "Central banco.example", ""):
+            with self.subTest(texto):
+                self.assertEqual(dominio_mostrado(texto), "")
+
+
+class SinalLinkDisfarcado(unittest.TestCase):
+    def sinal(self, *links):
+        corpo = "".join(f'<a href="{destino}">{texto}</a>' for texto, destino in links)
+        return sinal_link_disfarcado(ler_email(com_html(corpo)))
+
+    def test_texto_mostra_outro_dominio(self):
+        for texto in ("https://banco.example", "www.banco.example", "banco.example"):
+            with self.subTest(texto):
+                motivo = self.sinal((texto, "https://mal.example/login")) or ""
+                self.assertIn("banco.example", motivo)
+                self.assertIn("mal.example", motivo)
+
+    def test_destino_finge_ser_o_banco(self):
+        motivo = self.sinal(("https://banco.example", "https://banco.example@mal.example/"))
+        self.assertIn("mal.example", motivo or "")
+
+    def test_procura_em_todos_os_links(self):
+        motivo = self.sinal(("Ajuda", "https://mal.example/"), ("banco.example", "https://mal.example/"))
+        self.assertIn("banco.example", motivo or "")
+
+    def test_mesmo_dominio_ou_subdominio(self):
+        self.assertIsNone(self.sinal(("banco.example", "https://www.banco.example/")))
+        self.assertIsNone(self.sinal(("www.banco.example", "https://cliques.banco.example/")))
+
+    def test_texto_sem_dominio(self):
+        self.assertIsNone(self.sinal(("Clique aqui", "https://mal.example/")))
+        self.assertIsNone(self.sinal(("boleto.pdf", "https://mal.example/")))
+
+    def test_sem_link(self):
         self.assertIsNone(self.sinal())
 
 

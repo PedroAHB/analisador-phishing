@@ -43,6 +43,22 @@ def dominios_no_texto(texto: str) -> list[str]:
     return re.findall(r"(?<![\w.+-])(?:[\w-]+\.)+[a-z]{2,}(?![\w@+-]|\.\w)", texto, re.IGNORECASE)
 
 
+def dominio_mostrado(texto: str) -> str:
+    """Devolve o domínio que a vítima lê no texto do link, ou vazio se não houver um."""
+    palavras = texto.lower().split()
+    enderecos = [palavra for palavra in palavras if "://" in palavra or palavra.startswith("www.")]
+    if not enderecos and len(palavras) == 1:
+        palavra = palavras[0]
+        # boleto.pdf tem forma de domínio, e e-mail no texto é comum em mensagens legítimas
+        if "@" not in palavra and not palavra.endswith(EXTENSOES_DE_DOCUMENTO + (".zip", ".html", ".js")):
+            enderecos = palavras
+    if not enderecos:
+        return ""
+    sem_protocolo = re.sub(r"^.*?://", "", enderecos[0])
+    dominios = dominios_no_texto(re.split(r"[/?#]", sem_protocolo)[0])
+    return dominios[0].removeprefix("www.") if dominios else ""
+
+
 def e_ip(dominio: str) -> bool:
     """Diz se o navegador trataria o domínio como um endereço IP."""
     if ":" in dominio:  # IPv6
@@ -134,5 +150,20 @@ def sinal_vitima_no_link(email) -> str | None:
 
             if destinatario and destinatario in url:
                 return f"Um link para {link.dominio} contém o endereço do destinatário {destinatario}"
+
+    return None
+
+
+def sinal_link_disfarcado(email) -> str | None:
+    """Forte: o texto do link mostra um domínio, mas o destino é outro."""
+    for link in email.links:
+        mostrado = dominio_mostrado(link.texto)
+        destino = link.dominio.strip().lower()
+
+        if dominios_diferentes(mostrado, destino):
+            return (
+                f"O link mostra o domínio {mostrado}, "
+                f"mas leva para {destino}"
+            )
 
     return None
