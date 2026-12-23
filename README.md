@@ -1,3 +1,5 @@
+<img src="imagens/capa.png" width="100%" alt="Analisador de E-mails Phishing: personagem sentado em um píer pesca um envelope com sinal de alerta">
+
 # Analisador de phishing
 
 Programa em Python que lê um e-mail suspeito (`.eml`), aponta sinais de phishing e gera um relatório com o que fazer em seguida. Ele ajuda na triagem, e a decisão final é de quem investiga.
