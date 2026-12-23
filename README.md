@@ -88,6 +88,7 @@ Sinais fracos não se somam até virar "provável phishing", porque costumam apa
 - Um nome como `Dr.Silva`, sem espaço, pode ser confundido com um domínio.
 - O resultado de SPF, DKIM e DMARC é o que o servidor anotou. O programa não consulta o DNS para conferir.
 - Se o servidor confiável gravar mais de um cabeçalho de resultado, só o do topo é lido. Os outros aparecem no relatório, mas não contam para o veredito.
+- Um parêntese solto, posto pelo golpista no cabeçalho de autenticação, pode fazer o DMARC aparecer como "ausente".
 - Um cabeçalho enorme, montado para isso, pode levar vários segundos para ser lido: cerca de 15, com dezenas de milhares de aspas no remetente.
 
 ## Organização
