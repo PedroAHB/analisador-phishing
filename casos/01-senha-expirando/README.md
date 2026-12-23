@@ -13,10 +13,10 @@ O e-mail se passa pelo Microsoft Outlook e tenta convencer a vítima de que a se
 | Coleção | [Phishing corpus de Jose Nazario](https://monkey.org/~jose/phishing/), arquivo `phishing-2025` |
 | Licença | CC BY 4.0 |
 | Recebido em | 20/01/2025, 05:40 UTC |
-| Message-ID | `<20250119214026.782299E8299A1BA3@monkey.org>` |
+| Message-ID | `<20250119214026.782299E8299A1BA3@empresa>` |
 | SHA-256 do `.eml` | `9cfb277cc5d20279b4fe42f4c60bbf66f5fe707ac0113b2e75f43241a663f75f` |
 
-O e-mail original não está neste repositório. O endereço de quem recebeu foi trocado por `vitima@empresa`, e os endereços do golpe estão desarmados.
+O e-mail original não está neste repositório. O endereço de quem recebeu foi trocado por `vitima@empresa`, inclusive o domínio no Message-ID, e os endereços do golpe estão desarmados.
 
 ## Evidências
 

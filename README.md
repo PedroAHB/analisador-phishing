@@ -9,7 +9,7 @@ Ele nunca acessa a internet, não abre links e não grava anexos.
 ## O que ele faz
 
 - Lê o resultado de SPF, DKIM e DMARC, mas só acredita no servidor que você indicar como confiável. O próprio golpista pode escrever esse cabeçalho.
-- Extrai texto, links e anexos, com o SHA-256 de cada anexo.
+- Extrai texto, links e anexos, com o SHA-256 de cada arquivo anexado.
 - Testa oito sinais de phishing e explica o motivo de cada um que disparou.
 - Dá um veredito e um roteiro de resposta.
 - Desarma os links (`hxxps://site[.]com`) e isola o conteúdo do e-mail, para nada no relatório virar link ou imagem.
@@ -77,17 +77,18 @@ Sinais fracos não se somam até virar "provável phishing", porque costumam apa
 - O sinal que mais disparou foi o e-mail da vítima no link, em 229 dos 481.
 - O alarme falso foi um e-mail de vaga de emprego, com a resposta direcionada a outra empresa.
 - Os números são um teste, não uma estatística: os 481 golpes foram enviados para o mesmo domínio, os 15 foram escolhidos à mão, e dez e-mails legítimos são poucos.
-- Nos golpes, o servidor confiável foi o que escreveu o resultado do topo de cada e-mail.
+- Nos golpes do Nazario, o servidor confiável foi o que escreveu o resultado do topo de cada e-mail. No Phishing Pot, só 2 dos 15 trazem o nome do servidor; nos outros 13, SPF, DKIM e DMARC ficaram como "não confirmado".
 
 ## Limitações
 
 - **Domínio parecido.** O programa não sabe que `banco-seguranca.example` não é do banco. Veja [dominio-parecido.eml](exemplos/dominio-parecido.eml).
 - **O texto não é avaliado.** Pressa, ameaça e ofertas boas demais ficam para o analista. Veja [falsa-licenca.eml](exemplos/falsa-licenca.eml).
 - Subdomínios diferentes, como `a.loja.com` e `b.loja.com`, contam como domínios diferentes.
-- Arquivos `.zip` não são abertos, e e-mails anexados não são analisados.
+- Arquivos `.zip` não são abertos, e e-mails anexados não são analisados nem têm o hash calculado.
 - Um nome como `Dr.Silva`, sem espaço, pode ser confundido com um domínio.
 - O resultado de SPF, DKIM e DMARC é o que o servidor anotou. O programa não consulta o DNS para conferir.
-- Um cabeçalho montado para isso, com dezenas de milhares de aspas, pode levar cerca de 15 segundos para ser lido.
+- Se o servidor confiável gravar mais de um cabeçalho de resultado, só o do topo é lido. Os outros aparecem no relatório, mas não contam para o veredito.
+- Um cabeçalho enorme, montado para isso, pode levar vários segundos para ser lido: cerca de 15, com dezenas de milhares de aspas no remetente.
 
 ## Organização
 
